@@ -1,4 +1,4 @@
-// Dragon Legend Z (com.Highland.SuperSaiyanLegend) - mod menu logic. arm64 only.
+// Dragon Legend Z (com.Highland.SuperSaiyanLegend) - mod menu logic. arm64 + armv7.
 // Offsets come from Il2CppDumper (see game_classes.cs).
 #include <list>
 #include <vector>
@@ -69,9 +69,14 @@ void Changes(JNIEnv *env, jclass clazz, jobject obj, jint featNum, jstring featN
 }
 
 // ---- helpers ----
-// HealthManager.isPlayer is a bool at offset 0x18
+// HealthManager.isPlayer is a bool: offset 0x18 on arm64, 0xC on armv7
+#if defined(__aarch64__)
+#define IS_PLAYER_OFFSET 0x18
+#else
+#define IS_PLAYER_OFFSET 0xC
+#endif
 static inline bool isPlayerHM(void *hm) {
-    return hm != nullptr && *(bool *) ((uintptr_t) hm + 0x18);
+    return hm != nullptr && *(bool *) ((uintptr_t) hm + IS_PLAYER_OFFSET);
 }
 
 // ---- hooks (all run on the game's own thread) ----
@@ -136,6 +141,16 @@ void hack_thread() {
     HOOK(targetLibName, "0xA0DDE4", new_ConsumKiNTKi,   old_ConsumKiNTKi);
     HOOK(targetLibName, "0xA0B2A0", new_WithDrawCoins,  old_WithDrawCoins);
     HOOK(targetLibName, "0xA0B470", new_GetCoins,       old_GetCoins);
+#elif defined(__arm__)
+    // 32-bit offsets (all ARM mode, not Thumb)
+    GD_AddCoins = (void (*)(void *, int)) getAbsoluteAddress(targetLibName, OBFUSCATE("0x6348E0"));
+    GD_AddKeys  = (void (*)(void *, int)) getAbsoluteAddress(targetLibName, OBFUSCATE("0x634A78"));
+
+    HOOK(targetLibName, "0x637E48", new_TakeDamage,     old_TakeDamage);
+    HOOK(targetLibName, "0x6387C0", new_ConsumKi,       old_ConsumKi);
+    HOOK(targetLibName, "0x6387F0", new_ConsumKiNTKi,   old_ConsumKiNTKi);
+    HOOK(targetLibName, "0x6348F0", new_WithDrawCoins,  old_WithDrawCoins);
+    HOOK(targetLibName, "0x634B08", new_GetCoins,       old_GetCoins);
 #endif
 
     LOGI(OBFUSCATE("Done"));

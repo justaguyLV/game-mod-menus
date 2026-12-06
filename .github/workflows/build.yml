@@ -15,7 +15,16 @@ jobs:
       - name: Build modded APK
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash dragon-legend-z/build.sh
+        run: |
+          set -o pipefail
+          bash dragon-legend-z/build.sh 2>&1 | tee build.log
+      - name: Publish build log
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete build-log --yes --cleanup-tag || true
+          gh release create build-log build.log --title "Build log" --notes "Latest build log"
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:

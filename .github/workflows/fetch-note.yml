@@ -1,0 +1,34 @@
+name: Fetch Simplenote
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch note
+        run: |
+          curl -sS -L -A "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36" \
+            "https://app.simplenote.com/p/9rRT9b" -o note.html
+          cat note.html
+          # extract text content
+          python3 -c "
+import re, sys
+html = open('note.html').read()
+# try to find note content
+for pat in [r'<div[^>]*class=\"[^\"]*note[^\"]*\"[^>]*>(.*?)</div>', r'<pre[^>]*>(.*?)</pre>', r'<p[^>]*>(.*?)</p>']:
+    ms = re.findall(pat, html, re.S)
+    if ms:
+        for m in ms: print(re.sub('<[^>]+>','',m).strip())
+        break
+else:
+    print(re.sub('<[^>]+>',' ',html)[:3000])
+" | tee note.txt
+      - name: Upload note
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete note-content --yes --cleanup-tag || true
+          gh release create note-content note.html note.txt --title "Note content" --notes "Simplenote fetch"

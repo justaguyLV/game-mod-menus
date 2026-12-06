@@ -1,0 +1,8 @@
+name: fetch
+on:
+  workflow_dispatch:
+jobs:
+  go:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: curl -sS -L -A "Mozilla/5.0" https://app.simplenote.com/p/9rRT9b

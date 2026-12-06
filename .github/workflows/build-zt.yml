@@ -21,6 +21,12 @@ jobs:
           gh release download HshshsuHzsuauha --pattern '*.apks' --dir work
           unzip -o work/Zombie*.apks -d work/apks
           ls -la work/apks
+      - name: Decode base.apk, neutralize license check, rebuild
+        run: |
+          curl -sL -o apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar
+          java -jar apktool.jar d -f -o work/base_src work/apks/base.apk
+          python3 zombie-tsunami/patch_license.py work/base_src/smali_classes2
+          java -jar apktool.jar b work/base_src -o work/apks/base.apk
       - name: Patch and emulator-test the native lib
         run: |
           pip install unicorn

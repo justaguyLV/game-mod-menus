@@ -33,6 +33,8 @@ jobs:
           sed -i 's/^MAXMEM=.*/MAXMEM=5G/' ghidra_*/support/launch.properties
       - name: Analyze and dump
         run: |
+          set -o pipefail
+          mkdir -p gproj out
           ghidra_*/support/analyzeHeadless "$PWD/gproj" ZT \
             -import work/x/lib/armeabi-v7a/libcgame.so \
             -scriptPath "$PWD/zombie-tsunami" \

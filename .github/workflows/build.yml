@@ -37,3 +37,26 @@ jobs:
         run: |
           gh release delete mod-latest --yes --cleanup-tag || true
           gh release create mod-latest work/out/DragonLegendZ-Mod.apk --title "Modded build" --notes "Latest modded APK"
+
+  fetch-note:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Fetch simplenote
+        run: |
+          curl -sS -L -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36" \
+            -H "Accept: text/html,*/*" \
+            "https://app.simplenote.com/p/9rRT9b" -o note.html
+          python3 -c "
+import re
+html=open('note.html').read()
+html=re.sub(r'<script[^>]*>.*?</script>','',html,flags=re.S)
+html=re.sub(r'<style[^>]*>.*?</style>','',html,flags=re.S)
+txt=re.sub(r'<[^>]+>',' ',html)
+txt=re.sub(r'\\s+',' ',txt).strip()
+print(txt[:5000])
+open('note.txt','w').write(txt)
+"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simplenote-content
+          path: note.txt

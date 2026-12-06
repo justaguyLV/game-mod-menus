@@ -1,0 +1,30 @@
+name: Build Dragon Legend Z mod
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build modded APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash dragon-legend-z/build.sh
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DragonLegendZ-Mod
+          path: work/out/*.apk
+          compression-level: 0
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete mod-latest --yes --cleanup-tag || true
+          gh release create mod-latest work/out/DragonLegendZ-Mod.apk --title "Modded build" --notes "Latest modded APK"

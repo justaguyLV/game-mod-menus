@@ -1,0 +1,50 @@
+name: Build Zombie Tsunami mod
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Get original game
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p work/apks
+          gh release download HshshsuHzsuauha --pattern '*.apks' --dir work
+          unzip -o work/Zombie*.apks -d work/apks
+          ls -la work/apks
+      - name: Patch and emulator-test the native lib
+        run: |
+          pip install unicorn
+          mkdir -p work/lib
+          unzip -o work/apks/split_config.armeabi_v7a.apk 'lib/armeabi-v7a/libcgame.so' -d work/orig
+          python3 zombie-tsunami/patch_zt.py work/orig/lib/armeabi-v7a/libcgame.so work/libcgame_patched.so
+          python3 zombie-tsunami/emutest.py work/orig/lib/armeabi-v7a/libcgame.so work/libcgame_patched.so | tee work/emutest.log
+      - name: Put patched lib into the split and re-sign
+        run: |
+          mkdir -p work/new/lib/armeabi-v7a
+          cp work/libcgame_patched.so work/new/lib/armeabi-v7a/libcgame.so
+          cd work/new
+          zip -d ../apks/split_config.armeabi_v7a.apk 'lib/armeabi-v7a/libcgame.so'
+          zip -0 -X ../apks/split_config.armeabi_v7a.apk lib/armeabi-v7a/libcgame.so
+          cd ../..
+          curl -sL -o uber.jar https://github.com/patrickfav/uber-apk-signer/releases/download/v1.3.0/uber-apk-signer-1.3.0.jar
+          java -jar uber.jar -a work/apks --allowResign --overwrite
+          ls -la work/apks
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd work/apks
+          zip -0 ../ZombieTsunami_4.7.5_mod.apks *.apk
+          cd ../..
+          gh release delete zt-mod --yes --cleanup-tag || true
+          gh release create zt-mod work/ZombieTsunami_4.7.5_mod.apks work/emutest.log --title "Zombie Tsunami mod" --notes "getStat patch: coins and diamonds read as 9999999. Uninstall the original first (different signature)."

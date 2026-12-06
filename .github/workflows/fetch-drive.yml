@@ -1,0 +1,32 @@
+name: Fetch game from Google Drive
+on:
+  workflow_dispatch:
+    inputs:
+      file_id:
+        description: "Google Drive file id"
+        required: true
+      out_name:
+        description: "output file name for the release asset"
+        required: true
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install gdown
+        run: pip install --break-system-packages -q gdown
+      - name: Download from Drive
+        run: |
+          mkdir -p work
+          python3 -m gdown "${{ inputs.file_id }}" -O "work/${{ inputs.out_name }}"
+          ls -la work
+          file "work/${{ inputs.out_name }}"
+      - name: Publish as a release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="drive-${{ github.run_id }}"
+          gh release create "$TAG" "work/${{ inputs.out_name }}" --title "From Drive: ${{ inputs.out_name }}" --notes "Fetched from Google Drive via Actions."

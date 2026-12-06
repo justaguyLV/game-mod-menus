@@ -30,7 +30,9 @@ ls -la "$WORK/dexout"
 echo "### 4. Tools + game APK"
 curl -sSL -o "$WORK/apktool.jar" https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar
 curl -sSL -o "$WORK/signer.jar"  https://github.com/patrickfav/uber-apk-signer/releases/download/v1.3.0/uber-apk-signer-1.3.0.jar
-gh release download -p 'Dragon_Legend_Z.apk' -D "$WORK" -R "$GITHUB_REPOSITORY"
+TAG="$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '[.[] | select(any(.assets[]; .name=="Dragon_Legend_Z.apk"))][0].tag_name')"
+echo "game release tag: $TAG"
+gh release download "$TAG" -p 'Dragon_Legend_Z.apk' -D "$WORK" -R "$GITHUB_REPOSITORY"
 ls -la "$WORK"/*.apk
 
 echo "### 5. Decode, patch launcher activity, rebuild"

@@ -5,6 +5,9 @@ on:
       mode:
         description: "targeted or all"
         default: "targeted"
+      callers:
+        description: "hex function addresses to find callers of"
+        default: "001d2618,001d1a54,0012cd94"
 permissions:
   contents: write
 jobs:
@@ -39,6 +42,7 @@ jobs:
             -import work/x/lib/armeabi-v7a/libcgame.so \
             -scriptPath "$PWD/zombie-tsunami" \
             -postScript DumpZT.java "$PWD/out" "${{ inputs.mode }}" \
+            -postScript FindCallers.java "$PWD/out" "${{ inputs.callers }}" \
             -deleteProject 2>&1 | tee out/ghidra.log | tail -40
       - name: Publish results
         if: always()

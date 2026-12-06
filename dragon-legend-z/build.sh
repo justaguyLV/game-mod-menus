@@ -10,13 +10,13 @@ git -C "$WORK/lgl" checkout bdc5184
 cp "$ROOT/dragon-legend-z/Main.cpp" "$WORK/lgl/app/src/main/jni/Main.cpp"
 python3 "$ROOT/dragon-legend-z/patch_menu.py" "$WORK/lgl/app/src/main/jni/Menu/Menu.cpp"
 
-echo "### 2. Native lib (arm64) with ndk-build"
+echo "### 2. Native lib (arm64 + armv7) with ndk-build"
 NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
 test -x "$NDK/ndk-build"
 cd "$WORK/lgl/app/src/main"
 "$NDK/ndk-build" NDK_PROJECT_PATH="$PWD" NDK_OUT="$WORK/obj" NDK_LIBS_OUT="$WORK/libs" \
-  APP_BUILD_SCRIPT=jni/Android.mk NDK_APPLICATION_MK=jni/Application.mk APP_ABI=arm64-v8a -j4
-ls -la "$WORK/libs/arm64-v8a/"
+  APP_BUILD_SCRIPT=jni/Android.mk NDK_APPLICATION_MK=jni/Application.mk "APP_ABI=armeabi-v7a arm64-v8a" -j4
+ls -la "$WORK"/libs/*/
 cd "$ROOT"
 
 echo "### 3. Java menu -> dex"
@@ -46,9 +46,10 @@ PY
 java -jar "$WORK/apktool.jar" b -o "$WORK/rebuilt.apk" "$WORK/dec"
 
 echo "### 6. Add menu dex + native lib"
-STAGE="$WORK/stage"; mkdir -p "$STAGE/lib/arm64-v8a"
+STAGE="$WORK/stage"; mkdir -p "$STAGE/lib/arm64-v8a" "$STAGE/lib/armeabi-v7a"
 cp "$WORK/dexout/classes.dex" "$STAGE/classes2.dex"
 cp "$WORK/libs/arm64-v8a/libMyLibName.so" "$STAGE/lib/arm64-v8a/"
+cp "$WORK/libs/armeabi-v7a/libMyLibName.so" "$STAGE/lib/armeabi-v7a/"
 ( cd "$STAGE" && zip -q -r "$WORK/rebuilt.apk" classes2.dex lib )
 
 echo "### 7. Sign"

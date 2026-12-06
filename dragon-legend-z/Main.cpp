@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iostream>
 #include <dlfcn.h>
+#include <atomic>
 #include "Includes/Logger.h"
 #include "Includes/obfuscate.h"
 #include "Includes/Utils.hpp"
@@ -26,8 +27,8 @@ static volatile bool godMode   = false;  // player never loses HP
 static volatile bool infKi     = false;  // player never spends Ki
 static volatile bool oneHit    = false;  // enemies die in one hit
 static volatile bool freeCoins = false;  // spending coins is free
-static volatile int  pendingCoins = 0;   // coins to add (applied on the game thread)
-static volatile int  pendingKeys  = 0;   // keys to add
+static std::atomic<int> pendingCoins(0);  // coins to add (applied on the game thread, next frame)
+static std::atomic<int> pendingKeys(0);   // keys to add
 
 jobjectArray GetFeatureList(JNIEnv *env, jobject context) {
     const char *features[] = {
@@ -39,8 +40,7 @@ jobjectArray GetFeatureList(JNIEnv *env, jobject context) {
             OBFUSCATE("Toggle_Free spending (coins)"),              // 3
             OBFUSCATE("Button_Add 100000 coins"),                   // 4
             OBFUSCATE("Button_Add 10 keys"),                        // 5
-            OBFUSCATE("RichTextView_Open the main menu / shop after pressing the buttons "
-                      "so the game refreshes your coins and keys.")
+            OBFUSCATE("RichTextView_Coins and keys are added right away.")
     };
 
     int total = (sizeof features / sizeof features[0]);
@@ -57,12 +57,12 @@ void Changes(JNIEnv *env, jclass clazz, jobject obj, jint featNum, jstring featN
         case 2: oneHit = boolean; break;
         case 3: freeCoins = boolean; break;
         case 4:
-            pendingCoins = pendingCoins + 100000;
-            Toast(env, obj, OBFUSCATE("+100000 coins queued"), ToastLength::LENGTH_SHORT);
+            pendingCoins.fetch_add(100000);
+            Toast(env, obj, OBFUSCATE("+100000 coins"), ToastLength::LENGTH_SHORT);
             break;
         case 5:
-            pendingKeys = pendingKeys + 10;
-            Toast(env, obj, OBFUSCATE("+10 keys queued"), ToastLength::LENGTH_SHORT);
+            pendingKeys.fetch_add(10);
+            Toast(env, obj, OBFUSCATE("+10 keys"), ToastLength::LENGTH_SHORT);
             break;
         default: break;
     }
@@ -110,21 +110,84 @@ void new_WithDrawCoins(void *self, int amount) {
     old_WithDrawCoins(self, amount);
 }
 
-// GetData.AddCoins(int) / AddKeys(int) are called by us from inside GetCoins (game thread)
-void (*GD_AddCoins)(void *self, int amount);   // RVA 0xA0B290
-void (*GD_AddKeys)(void *self, int amount);    // RVA 0xA0B3EC
+// GetData.AddCoins(int) / AddKeys(int): we call them ourselves, on the game thread
+void (*GD_AddCoins)(void *self, int amount);   // arm64 RVA 0xA0B290
+void (*GD_AddKeys)(void *self, int amount);    // arm64 RVA 0xA0B3EC
 
-// GetData.GetCoins()                                RVA 0xA0B470  (the UI polls this)
-int (*old_GetCoins)(void *self);
-int new_GetCoins(void *self) {
-    if (self != nullptr) {
-        int c = pendingCoins;
-        if (c > 0) { pendingCoins = 0; GD_AddCoins(self, c); }
-        int k = pendingKeys;
-        if (k > 0) { pendingKeys = 0; GD_AddKeys(self, k); }
-    }
-    return old_GetCoins(self);
+// ---- find the GetData singleton (GetData.instance, a static field) through the il2cpp API ----
+#ifndef RTLD_NOLOAD
+#define RTLD_NOLOAD 4
+#endif
+typedef void *(*t_domain_get)();
+typedef void **(*t_domain_get_assemblies)(void *domain, size_t *size);
+typedef void *(*t_assembly_get_image)(void *assembly);
+typedef void *(*t_class_from_name)(void *image, const char *ns, const char *name);
+typedef void *(*t_class_get_field_from_name)(void *klass, const char *name);
+typedef void (*t_field_static_get_value)(void *field, void *value);
+
+static t_domain_get p_domain_get = nullptr;
+static t_domain_get_assemblies p_domain_get_assemblies = nullptr;
+static t_assembly_get_image p_assembly_get_image = nullptr;
+static t_class_from_name p_class_from_name = nullptr;
+static t_class_get_field_from_name p_class_get_field_from_name = nullptr;
+static t_field_static_get_value p_field_static_get_value = nullptr;
+static void *gInstanceField = nullptr;
+
+static bool resolveIl2cppApi() {
+    if (p_field_static_get_value) return true;
+    void *h = dlopen("libil2cpp.so", RTLD_NOW | RTLD_NOLOAD);
+    if (!h) return false;
+    p_domain_get = (t_domain_get) dlsym(h, "il2cpp_domain_get");
+    p_domain_get_assemblies = (t_domain_get_assemblies) dlsym(h, "il2cpp_domain_get_assemblies");
+    p_assembly_get_image = (t_assembly_get_image) dlsym(h, "il2cpp_assembly_get_image");
+    p_class_from_name = (t_class_from_name) dlsym(h, "il2cpp_class_from_name");
+    p_class_get_field_from_name = (t_class_get_field_from_name) dlsym(h, "il2cpp_class_get_field_from_name");
+    p_field_static_get_value = (t_field_static_get_value) dlsym(h, "il2cpp_field_static_get_value");
+    return p_domain_get && p_domain_get_assemblies && p_assembly_get_image && p_class_from_name &&
+           p_class_get_field_from_name && p_field_static_get_value;
 }
+
+static void *getGetDataInstance() {
+    if (!gInstanceField) {
+        if (!resolveIl2cppApi()) return nullptr;
+        void *domain = p_domain_get();
+        if (!domain) return nullptr;
+        size_t n = 0;
+        void **assemblies = p_domain_get_assemblies(domain, &n);
+        for (size_t i = 0; assemblies && i < n && !gInstanceField; i++) {
+            void *image = p_assembly_get_image(assemblies[i]);
+            if (!image) continue;
+            void *klass = p_class_from_name(image, "", "GetData");
+            if (!klass) continue;
+            gInstanceField = p_class_get_field_from_name(klass, "instance");
+        }
+    }
+    if (!gInstanceField) return nullptr;
+    void *inst = nullptr;
+    p_field_static_get_value(gInstanceField, &inst);
+    return inst;
+}
+
+// Runs on the game thread (called from per-frame Update hooks below)
+static void applyPending() {
+    if (pendingCoins.load() <= 0 && pendingKeys.load() <= 0) return;
+    void *inst = getGetDataInstance();
+    if (!inst) return;                       // not ready yet: keep the request and retry next frame
+    int c = pendingCoins.exchange(0);
+    int k = pendingKeys.exchange(0);
+    if (c > 0) GD_AddCoins(inst, c);
+    if (k > 0) GD_AddKeys(inst, k);
+}
+
+// Per-frame hooks: one of these classes is alive in every scene
+#define FRAME_HOOK(NAME) \
+    void (*old_##NAME)(void *self); \
+    void new_##NAME(void *self) { applyPending(); old_##NAME(self); }
+FRAME_HOOK(MenuUpdate)
+FRAME_HOOK(UIControllerUpdate)
+FRAME_HOOK(HealthManagerUpdate)
+FRAME_HOOK(PlayerMovementUpdate)
+FRAME_HOOK(PauseSystemUpdate)
 
 void hack_thread() {
     while (!isLibraryLoaded(targetLibName)) {
@@ -140,7 +203,11 @@ void hack_thread() {
     HOOK(targetLibName, "0xA0DDB0", new_ConsumKi,       old_ConsumKi);
     HOOK(targetLibName, "0xA0DDE4", new_ConsumKiNTKi,   old_ConsumKiNTKi);
     HOOK(targetLibName, "0xA0B2A0", new_WithDrawCoins,  old_WithDrawCoins);
-    HOOK(targetLibName, "0xA0B470", new_GetCoins,       old_GetCoins);
+    HOOK(targetLibName, "0xA132D4", new_MenuUpdate,          old_MenuUpdate);
+    HOOK(targetLibName, "0xA27610", new_UIControllerUpdate,  old_UIControllerUpdate);
+    HOOK(targetLibName, "0xA0DEF0", new_HealthManagerUpdate, old_HealthManagerUpdate);
+    HOOK(targetLibName, "0xA1696C", new_PlayerMovementUpdate, old_PlayerMovementUpdate);
+    HOOK(targetLibName, "0xA13BEC", new_PauseSystemUpdate,   old_PauseSystemUpdate);
 #elif defined(__arm__)
     // 32-bit offsets (all ARM mode, not Thumb)
     GD_AddCoins = (void (*)(void *, int)) getAbsoluteAddress(targetLibName, OBFUSCATE("0x6348E0"));
@@ -150,7 +217,11 @@ void hack_thread() {
     HOOK(targetLibName, "0x6387C0", new_ConsumKi,       old_ConsumKi);
     HOOK(targetLibName, "0x6387F0", new_ConsumKiNTKi,   old_ConsumKiNTKi);
     HOOK(targetLibName, "0x6348F0", new_WithDrawCoins,  old_WithDrawCoins);
-    HOOK(targetLibName, "0x634B08", new_GetCoins,       old_GetCoins);
+    HOOK(targetLibName, "0x64033C", new_MenuUpdate,          old_MenuUpdate);
+    HOOK(targetLibName, "0x65CA68", new_UIControllerUpdate,  old_UIControllerUpdate);
+    HOOK(targetLibName, "0x638904", new_HealthManagerUpdate, old_HealthManagerUpdate);
+    HOOK(targetLibName, "0x6450F0", new_PlayerMovementUpdate, old_PlayerMovementUpdate);
+    HOOK(targetLibName, "0x640F60", new_PauseSystemUpdate,   old_PauseSystemUpdate);
 #endif
 
     LOGI(OBFUSCATE("Done"));

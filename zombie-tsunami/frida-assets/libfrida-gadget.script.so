@@ -1,6 +1,8 @@
 // Dumps every AES key / IV / plaintext / ciphertext the app's own code feeds to
 // javax.crypto.Cipher, SecretKeySpec and IvParameterSpec. Writes to a plain text
 // file inside the app's own external files dir (no root / no permissions needed).
+// Fixed: delayed init to avoid crash on startup, robust log path resolution.
+
 function b2h(arr) {
     var s = "";
     for (var i = 0; i < arr.length; i++) {
@@ -10,31 +12,40 @@ function b2h(arr) {
     return s;
 }
 
-function getLogFile() {
-    var ActivityThread = Java.use("android.app.ActivityThread");
-    var app = ActivityThread.currentApplication();
-    var ctx = app.getApplicationContext();
-    var dir = ctx.getExternalFilesDir(null);
-    var File = Java.use("java.io.File");
-    return File.$new(dir, "zt_crypto_log.txt");
+var logPath = null;
+
+function resolveLogPath() {
+    if (logPath) return logPath;
+    try {
+        var ActivityThread = Java.use("android.app.ActivityThread");
+        var app = ActivityThread.currentApplication();
+        if (!app) return null;
+        var ctx = app.getApplicationContext();
+        if (!ctx) return null;
+        var dir = ctx.getExternalFilesDir(null);
+        if (!dir) return null;
+        logPath = dir.getAbsolutePath() + "/zt_crypto_log.txt";
+        return logPath;
+    } catch (e) {
+        return null;
+    }
 }
 
-var logFileHolder = { f: null };
-
 function log(line) {
+    console.log(line);
     try {
-        if (!logFileHolder.f) logFileHolder.f = getLogFile();
+        var path = resolveLogPath();
+        if (!path) return;
         var FileWriter = Java.use("java.io.FileWriter");
-        var fw = FileWriter.$new(logFileHolder.f, true);
+        var fw = FileWriter.$new(path, true);
         fw.write(line + "\n");
         fw.close();
     } catch (e) {
         console.log("log error: " + e);
     }
-    console.log(line);
 }
 
-Java.perform(function () {
+function installHooks() {
     log("=== frida gadget attached, pid=" + Process.id + " ===");
 
     try {
@@ -89,4 +100,9 @@ Java.perform(function () {
     } catch (e) { log("hook AssetManager.open failed: " + e); }
 
     log("=== hooks installed, open any effect in the app now ===");
+}
+
+// Delay Java.perform until the runtime is ready to avoid crash on cold start
+Java.performNow(function () {
+    installHooks();
 });

@@ -29,10 +29,11 @@ jobs:
           xz -d work/gadget.so.xz
           mv work/gadget.so work/libfrida-gadget.so
           ls -la work/libfrida-gadget.so
-      - name: Decode APK, inject gadget loadLibrary call
+      - name: Decode APK, strip PairIP license check, inject gadget loadLibrary call
         run: |
           curl -sL -o apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar
           java -jar apktool.jar d -f -r -o work/src work/game3.apk
+          python3 zombie-tsunami/patch_license.py work/src/smali_classes2
           python3 zombie-tsunami/patch_frida_gadget.py work/src/smali_classes2
           mkdir -p work/src/lib/armeabi-v7a
           cp work/libfrida-gadget.so work/src/lib/armeabi-v7a/libfrida-gadget.so
@@ -56,3 +57,4 @@ jobs:
           FILES="work/sign.log"
           [ -f work/AfterMotionZ_frida.apk ] && FILES="$FILES work/AfterMotionZ_frida.apk"
           gh release create am-frida $FILES --title "After Motion Z+ with Frida gadget" --notes "For local crypto key research only. If APK present: install over the original, open any effect once, then pull /sdcard/Android/data/com.alightcreative.motion/files/zt_crypto_log.txt. sign.log always included for debugging."
+

@@ -1,0 +1,92 @@
+// Dumps every AES key / IV / plaintext / ciphertext the app's own code feeds to
+// javax.crypto.Cipher, SecretKeySpec and IvParameterSpec. Writes to a plain text
+// file inside the app's own external files dir (no root / no permissions needed).
+function b2h(arr) {
+    var s = "";
+    for (var i = 0; i < arr.length; i++) {
+        var b = arr[i] & 0xff;
+        s += (b < 16 ? "0" : "") + b.toString(16);
+    }
+    return s;
+}
+
+function getLogFile() {
+    var ActivityThread = Java.use("android.app.ActivityThread");
+    var app = ActivityThread.currentApplication();
+    var ctx = app.getApplicationContext();
+    var dir = ctx.getExternalFilesDir(null);
+    var File = Java.use("java.io.File");
+    return File.$new(dir, "zt_crypto_log.txt");
+}
+
+var logFileHolder = { f: null };
+
+function log(line) {
+    try {
+        if (!logFileHolder.f) logFileHolder.f = getLogFile();
+        var FileWriter = Java.use("java.io.FileWriter");
+        var fw = FileWriter.$new(logFileHolder.f, true);
+        fw.write(line + "\n");
+        fw.close();
+    } catch (e) {
+        console.log("log error: " + e);
+    }
+    console.log(line);
+}
+
+Java.perform(function () {
+    log("=== frida gadget attached, pid=" + Process.id + " ===");
+
+    try {
+        var SecretKeySpec = Java.use("javax.crypto.spec.SecretKeySpec");
+        SecretKeySpec.$init.overload("[B", "java.lang.String").implementation = function (bytes, alg) {
+            log("[SecretKeySpec] alg=" + alg + " key(hex)=" + b2h(bytes) + " len=" + bytes.length);
+            return this.$init(bytes, alg);
+        };
+    } catch (e) { log("hook SecretKeySpec failed: " + e); }
+
+    try {
+        var IvParameterSpec = Java.use("javax.crypto.spec.IvParameterSpec");
+        IvParameterSpec.$init.overload("[B").implementation = function (bytes) {
+            log("[IvParameterSpec] iv(hex)=" + b2h(bytes) + " len=" + bytes.length);
+            return this.$init(bytes);
+        };
+    } catch (e) { log("hook IvParameterSpec failed: " + e); }
+
+    try {
+        var Cipher = Java.use("javax.crypto.Cipher");
+        Cipher.doFinal.overload("[B").implementation = function (input) {
+            var out = this.doFinal(input);
+            log("[Cipher.doFinal] alg=" + this.getAlgorithm() +
+                " in_len=" + input.length + " in(hex, first 64B)=" + b2h(input.slice(0, 64)) +
+                " out_len=" + out.length + " out(hex, first 200B)=" + b2h(out.slice(0, 200)));
+            try {
+                var str = Java.use("java.lang.String").$new(out, "UTF-8");
+                log("[Cipher.doFinal] out as UTF-8 (first 500 chars)=" + str.toString().substring(0, 500));
+            } catch (e2) {}
+            return out;
+        };
+    } catch (e) { log("hook Cipher.doFinal failed: " + e); }
+
+    try {
+        var FileInputStream = Java.use("java.io.FileInputStream");
+        FileInputStream.$init.overload("java.lang.String").implementation = function (path) {
+            if (path.indexOf(".ta") !== -1 || path.indexOf("effects") !== -1) {
+                log("[FileInputStream] opened: " + path);
+            }
+            return this.$init(path);
+        };
+    } catch (e) { log("hook FileInputStream failed: " + e); }
+
+    try {
+        var AssetManager = Java.use("android.content.res.AssetManager");
+        AssetManager.open.overload("java.lang.String").implementation = function (path) {
+            if (path.indexOf(".ta") !== -1 || path.indexOf("effects") !== -1) {
+                log("[AssetManager.open] " + path);
+            }
+            return this.open(path);
+        };
+    } catch (e) { log("hook AssetManager.open failed: " + e); }
+
+    log("=== hooks installed, open any effect in the app now ===");
+});

@@ -1,84 +1,79 @@
 #!/usr/bin/env python3
-"""Neutralize PairIP license/startup checks in decompiled smali.
-Handles two variants:
+"""Neutralize PairIP protection in decompiled smali.
+Handles:
   1. com.pairip.licensecheck.LicenseClient.checkLicense (Zombie Tsunami)
-  2. com.pairip.StartupLauncher.launch (After Motion)
+  2. com.pairip.StartupLauncher (After Motion) — nullifies launch() and restoreString()
+  3. com.pairip.VMRunner.invoke — already stubbed to return null by PairIP itself
+
 Usage: patch_license.py smali_dir
 """
 import sys, re, os
 
 smali_dir = sys.argv[1]
 
-# --- Variant 1: LicenseClient.checkLicense ---
+# --- Variant 1: LicenseClient.checkLicense (ZT) ---
 f1 = smali_dir + "/com/pairip/licensecheck/LicenseClient.smali"
 if os.path.exists(f1):
     s = open(f1).read()
-    m = re.search(
-        r"\.method public static checkLicense\(Landroid/content/Context;\)V\n"
-        r"(?:.*?\n)*?\s*\.end annotation\n",
-        s)
-    if m:
-        insert_at = m.end()
-        s2 = s[:insert_at] + "\n    return-void\n" + s[insert_at:]
-        if s2 != s:
-            open(f1, "w").write(s2)
-            print("checkLicense neutralized (LicenseClient)")
-        else:
-            print("checkLicense: no change made")
+    patched = re.sub(
+        r"(\.method public static checkLicense\(Landroid/content/Context;\)V\n(?:.*?\n)*?\.registers \d+\n)",
+        lambda m: m.group(0) + "\n    return-void\n",
+        s, count=1
+    )
+    if patched != s:
+        open(f1, "w").write(patched)
+        print("checkLicense neutralized (LicenseClient)")
     else:
-        print("checkLicense method header not found, skipping")
+        print("checkLicense: pattern not matched, trying simple inject")
+        # Fallback: inject return-void after .locals line
+        patched2 = re.sub(
+            r"(\.method public static checkLicense\(Landroid/content/Context;\)V\n\s*\.locals \d+\n)",
+            lambda m: m.group(0) + "\n    return-void\n",
+            s, count=1
+        )
+        if patched2 != s:
+            open(f1, "w").write(patched2)
+            print("checkLicense neutralized (fallback)")
+        else:
+            print("checkLicense: could not patch")
 else:
     print("LicenseClient.smali not found, skipping")
 
-# --- Variant 2: StartupLauncher.launch (After Motion) ---
+# --- Variant 2: StartupLauncher (After Motion) ---
 f2 = smali_dir + "/com/pairip/StartupLauncher.smali"
 if os.path.exists(f2):
-    s = open(f2).read()
-    # Replace the body of launch() with just monitor-enter + return-void + monitor-exit
-    # Easiest: replace after the first monitor-enter with immediate return
-    old = (
-        ".method public static declared-synchronized launch()V\n"
-        "    .locals 3\n"
-        "\n"
-        "    const-class v0, Lcom/pairip/StartupLauncher;\n"
-        "\n"
-        "    monitor-enter v0\n"
-    )
-    new = (
-        ".method public static declared-synchronized launch()V\n"
-        "    .locals 1\n"
-        "\n"
-        "    const-class v0, Lcom/pairip/StartupLauncher;\n"
-        "\n"
-        "    monitor-enter v0\n"
-        "    monitor-exit v0\n"
-        "\n"
-        "    return-void\n"
-        "\n"
-        "    # original body removed by patch_license.py\n"
-    )
-    # Find end of method and replace everything between monitor-enter and .end method
-    pattern = re.compile(
-        r"(\.method public static declared-synchronized launch\(\)V.*?monitor-enter v0\n)"
-        r".*?"
-        r"(\.end method)",
-        re.DOTALL
-    )
-    s2 = pattern.sub(
-        ".method public static declared-synchronized launch()V\n"
-        "    .locals 1\n\n"
-        "    const-class v0, Lcom/pairip/StartupLauncher;\n\n"
-        "    monitor-enter v0\n"
-        "    monitor-exit v0\n\n"
-        "    return-void\n"
-        ".end method",
-        s, count=1
-    )
-    if s2 != s:
-        open(f2, "w").write(s2)
-        print("StartupLauncher.launch() neutralized (After Motion)")
-    else:
-        print("StartupLauncher.launch: no change made, pattern not matched")
+    # Replace entire .smali with a minimal stub that does nothing
+    stub = """.class public final Lcom/pairip/StartupLauncher;
+.super Ljava/lang/Object;
+
+.field private static launchCalled:Z
+
+.method private constructor <init>()V
+    .locals 0
+    invoke-direct {p0}, Ljava/lang/Object;-><init>()V
+    return-void
+.end method
+
+.method public static declared-synchronized launch()V
+    .locals 1
+    const-class v0, Lcom/pairip/StartupLauncher;
+    monitor-enter v0
+    monitor-exit v0
+    return-void
+.end method
+
+.method private static restoreString()V
+    .locals 0
+    return-void
+.end method
+"""
+    open(f2, "w").write(stub)
+    print("StartupLauncher fully stubbed (launch + restoreString)")
 else:
     print("StartupLauncher.smali not found, skipping")
+
+# --- VMRunner already stubbed (returns null), nothing to do ---
+f3 = smali_dir + "/com/pairip/VMRunner.smali"
+if os.path.exists(f3):
+    print("VMRunner.smali exists - already returns null, no patch needed")
 

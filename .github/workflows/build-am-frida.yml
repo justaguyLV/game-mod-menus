@@ -44,7 +44,7 @@ jobs:
           set -o pipefail
           mkdir -p work/signed
           curl -sL -o uber.jar https://github.com/patrickfav/uber-apk-signer/releases/download/v1.3.0/uber-apk-signer-1.3.0.jar
-          java -jar uber.jar -a work/game3-frida-unsigned.apk --allowResign --overwrite -o work/signed 2>&1 | tee work/sign.log
+          java -jar uber.jar -a work/game3-frida-unsigned.apk --allowResign -o work/signed 2>&1 | tee work/sign.log
           ls -la work/signed
           cp work/signed/*.apk work/AfterMotionZ_frida.apk
       - name: Publish

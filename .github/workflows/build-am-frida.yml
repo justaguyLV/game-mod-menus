@@ -41,13 +41,18 @@ jobs:
           java -jar apktool.jar b work/src -o work/game3-frida-unsigned.apk
       - name: Sign
         run: |
+          set -o pipefail
+          mkdir -p work/signed
           curl -sL -o uber.jar https://github.com/patrickfav/uber-apk-signer/releases/download/v1.3.0/uber-apk-signer-1.3.0.jar
-          java -jar uber.jar -a work/game3-frida-unsigned.apk --allowResign --overwrite -o work/signed
+          java -jar uber.jar -a work/game3-frida-unsigned.apk --allowResign --overwrite -o work/signed 2>&1 | tee work/sign.log
           ls -la work/signed
           cp work/signed/*.apk work/AfterMotionZ_frida.apk
       - name: Publish
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete am-frida --yes --cleanup-tag || true
-          gh release create am-frida work/AfterMotionZ_frida.apk --title "After Motion Z+ with Frida gadget" --notes "For local crypto key research only. Install over the original (same/newer flow). Open any effect once, then pull /sdcard/Android/data/com.alightcreative.motion/files/zt_crypto_log.txt"
+          FILES="work/sign.log"
+          [ -f work/AfterMotionZ_frida.apk ] && FILES="$FILES work/AfterMotionZ_frida.apk"
+          gh release create am-frida $FILES --title "After Motion Z+ with Frida gadget" --notes "For local crypto key research only. If APK present: install over the original, open any effect once, then pull /sdcard/Android/data/com.alightcreative.motion/files/zt_crypto_log.txt. sign.log always included for debugging."

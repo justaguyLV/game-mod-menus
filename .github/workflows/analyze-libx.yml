@@ -1,0 +1,49 @@
+name: Analyze libx.so (After Motion effect loader)
+on:
+  workflow_dispatch:
+    inputs:
+      needles:
+        description: "comma-separated strings to find xrefs for"
+        default: "PHxDpGPHxDpGOHxDpGOHxDpG,decrypt,Decrypt"
+permissions:
+  contents: write
+jobs:
+  analyze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Get libx.so from drive asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p work/x out
+          gh release download drive-47693426676 --pattern '*.apk' --dir work
+          unzip -o work/game3.apk 'lib/armeabi-v7a/libx.so' -d work/x
+          ls -la work/x/lib/armeabi-v7a/
+      - name: Get Ghidra
+        run: |
+          curl -sL -o ghidra.zip https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_11.3.2_build/ghidra_11.3.2_PUBLIC_20250415.zip
+          unzip -q ghidra.zip
+          sed -i 's/^MAXMEM=.*/MAXMEM=5G/' ghidra_*/support/launch.properties
+      - name: Analyze and dump
+        run: |
+          set -o pipefail
+          mkdir -p gproj out
+          ghidra_*/support/analyzeHeadless "$PWD/gproj" LX \
+            -import work/x/lib/armeabi-v7a/libx.so \
+            -scriptPath "$PWD/zombie-tsunami" \
+            -postScript FindStringXrefs.java "$PWD/out" "${{ inputs.needles }}" \
+            -deleteProject 2>&1 | tee out/ghidra.log | tail -40
+      - name: Publish results
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gzip -kf out/*.c out/*.txt out/*.log || true
+          gh release delete libx-analysis --yes --cleanup-tag || true
+          gh release create libx-analysis out/*.gz --title "libx.so analysis" --notes "Ghidra xref dump of libx.so"

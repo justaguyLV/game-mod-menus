@@ -38,7 +38,7 @@ jobs:
       - name: Inject the gadget loader into base.apk
         run: |
           curl -sL -o apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar
-          java -jar apktool.jar d -f -o work/src work/apks/base.apk
+          java -jar apktool.jar d -f -r -o work/src work/apks/base.apk
           APP=$(find work/src -name 'SubwayApplication.smali' | head -1)
           if [ -z "$APP" ]; then
             echo "SubwayApplication.smali not found. Candidate Application classes:"
@@ -47,8 +47,6 @@ jobs:
           fi
           echo "patching $APP"
           python3 subway-surfers/patch_subway.py "$APP"
-          grep -q SYSTEM_ALERT_WINDOW work/src/AndroidManifest.xml || sed -i '0,/<application/s//<uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"\/>\n    <application/' work/src/AndroidManifest.xml
-          grep -n SYSTEM_ALERT_WINDOW work/src/AndroidManifest.xml
           mkdir -p work/final
           java -jar apktool.jar b work/src -o work/final/base.apk
       - name: Put the gadget + menu script into the native-lib split

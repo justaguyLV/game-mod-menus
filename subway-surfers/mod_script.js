@@ -3,6 +3,20 @@
 
 var MENU_TAG = "SSMOD";
 function log(s) { console.log("[" + MENU_TAG + "] " + s); }
+function flog(s) {
+    log(s);
+    try {
+        Java.perform(function () {
+            var app = Java.use("android.app.ActivityThread").currentApplication();
+            if (!app) return;
+            var dir = app.getApplicationContext().getExternalFilesDir(null);
+            if (!dir) return;
+            var fw = Java.use("java.io.FileWriter").$new(dir.getAbsolutePath() + "/ssmod.log", true);
+            fw.write(s + "\n");
+            fw.close();
+        });
+    } catch (e) {}
+}
 
 var State = {
     unlimitedCoins: true,
@@ -142,7 +156,7 @@ function buildOverlayMenu() {
             var OnClick = Java.use("android.view.View$OnClickListener");
             var Button = Java.use("android.widget.Button");
             var LinearLayout = Java.use("android.widget.LinearLayout");
-            var FrameLayout = Java.use("android.widget.FrameLayout");
+            var FLP = Java.use("android.widget.FrameLayout$LayoutParams");
             var ViewGroup = Java.use("android.view.ViewGroup");
             var Gravity = Java.use("android.view.Gravity");
             var Color = Java.use("android.graphics.Color");
@@ -152,6 +166,7 @@ function buildOverlayMenu() {
                 implements: [Runnable],
                 methods: {
                     run: function () {
+                      try {
                         var layout = LinearLayout.$new(act);
                         layout.setOrientation(1); // VERTICAL
                         layout.setBackgroundColor(Color.argb(180, 0, 0, 0));
@@ -181,16 +196,18 @@ function buildOverlayMenu() {
                         layout.addView(makeBtn("GIVE +999999", null));
 
                         var decor = Java.cast(act.getWindow().getDecorView(), ViewGroup);
-                        var lp = FrameLayout.LayoutParams.$new(-2, -2, Gravity.TOP.value | Gravity.LEFT.value);
+                        var lp = FLP.$new(-2, -2, Gravity.TOP.value | Gravity.LEFT.value);
                         lp.setMargins(20, 100, 0, 0);
                         decor.addView(layout, lp);
-                        log("In-game menu added");
+                        flog("In-game menu added");
+                      } catch (e) { flog("menu run failed: " + e + "\n" + e.stack); }
                     }
                 }
             });
+            flog("menu: activity found, adding view");
             act.runOnUiThread(AddMenu.$new());
         } catch (e) {
-            log("menu build failed: " + e + "\n" + e.stack);
+            flog("menu build failed: " + e + "\n" + e.stack);
             setTimeout(buildOverlayMenu, 3000);
         }
     });
@@ -210,8 +227,7 @@ function main() {
             log("il2cpp module found: " + mod.name + " @ " + mod.base);
             try {
                 resolveExports(mod);
-                var ok = hookSpendBlock();
-                hookCoinMethods();
+                // native hooks disabled until they are done properly (they were no-ops that could crash the game)
             } catch (e) {
                 log("il2cpp hook setup failed: " + e + "\n" + e.stack);
             }

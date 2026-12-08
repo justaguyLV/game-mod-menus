@@ -6,7 +6,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
 
@@ -16,56 +16,49 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Download cracked APK from release
+      - name: Download cracked APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download am-cracked --pattern "AfterMotion_FINAL.apk" -D .
           ls -lh AfterMotion_FINAL.apk
 
-      - name: Run emulator + get logcat
+      - name: Run emulator + logcat
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 30
-          arch: x86_64
-          profile: pixel_4
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -memory 2048
+          api-level: 28
+          arch: x86
+          target: default
+          profile: Nexus 6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -memory 3072
           disable-animations: true
           script: |
-            echo "=== Emulator ready ==="
+            adb wait-for-device
             adb devices
-
-            echo "=== Installing APK ==="
-            adb install -r AfterMotion_FINAL.apk && echo "INSTALL OK" || echo "INSTALL FAILED"
-
-            echo "=== Clearing logcat ==="
+            echo "Installing APK..."
+            adb install -r AfterMotion_FINAL.apk
+            echo "Install exit: $?"
             adb logcat -c
+            echo "Launching..."
+            adb shell am start -n com.alightcreative.motion/com.alightcreative.app.motion.activities.SplashActivity
+            sleep 15
+            echo "=== FULL CRASH LOG ==="
+            adb logcat -d -s AndroidRuntime:E art:E DEBUG:I libc:F >> /tmp/full_logcat.txt
+            adb logcat -d | grep -i "alightcreative\|pairip\|strxid\|satriyaid\|dcc\|fatal\|CRASH\|dlopen\|soinfo" >> /tmp/full_logcat.txt
+            cat /tmp/full_logcat.txt
+            cp /tmp/full_logcat.txt ./logcat.txt
 
-            echo "=== Launching app ==="
-            adb shell am start -n com.alightcreative.motion/.activities.SplashActivity || \
-            adb shell monkey -p com.alightcreative.motion -c android.intent.category.LAUNCHER 1
-
-            echo "=== Waiting 10s ==="
-            sleep 10
-
-            echo "=== LOGCAT OUTPUT ==="
-            adb logcat -d > /tmp/full_logcat.txt
-            grep -E "FATAL|AndroidRuntime|art\s|dlopen|System.err|libc\s|signal|crash|die|abort|pairip|strxid|satriyaid|dcc|com.alightcreative" /tmp/full_logcat.txt | head -100
-
-            echo "=== CRASH DETAILS ==="
-            grep -A 30 "FATAL EXCEPTION" /tmp/full_logcat.txt | head -80
-
-      - name: Upload logcat
+      - name: Upload logcat artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: logcat
+          name: logcat-output
           path: /tmp/full_logcat.txt
 
-      - name: Save logcat to release
+      - name: Save to release
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp /tmp/full_logcat.txt ./logcat.txt 2>/dev/null || echo "no logcat" > ./logcat.txt
-          gh release upload am-cracked logcat.txt --clobber || true
+          [ -f logcat.txt ] || echo "emulator did not produce logcat" > logcat.txt
+          gh release upload am-cracked logcat.txt --clobber

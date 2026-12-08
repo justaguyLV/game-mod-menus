@@ -1,0 +1,69 @@
+name: Build After Motion Z+ Frida v2 (DT_NEEDED only - no DEX change)
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Get original APK (from drive fetch release)
+        run: |
+          mkdir -p work
+          AID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" \
+            https://api.github.com/repos/justaguyLV/game-mod-menus/releases/tags/drive-47693426676 \
+            | python3 -c "import sys,json;print([a['id'] for a in json.load(sys.stdin)['assets'] if a['name'].endswith('.apk')][0])")
+          curl -sL -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/octet-stream" \
+            -o work/game3.apk https://api.github.com/repos/justaguyLV/game-mod-menus/releases/assets/$AID
+          ls -lh work/game3.apk
+      - name: Get frida-gadget
+        run: |
+          curl -sL -o work/gadget.so.xz https://github.com/frida/frida/releases/download/17.26.2/frida-gadget-17.26.2-android-arm.so.xz
+          xz -d work/gadget.so.xz && mv work/gadget.so work/libfrida-gadget.so
+      - name: Patch and package (zero DEX changes)
+        run: |
+          pip install lief --break-system-packages -q
+          unzip -p work/game3.apk lib/armeabi-v7a/libgifimage.so > work/libgifimage.so
+          python3 zombie-tsunami/patch_dt_needed.py work/libgifimage.so work/libgifimage_p.so
+          python3 - <<'PYEOF'
+          import zipfile, os, hashlib
+          src='work/game3.apk'; dst='work/game3_frida_v2.apk'
+          with zipfile.ZipFile(src,'r') as zi, zipfile.ZipFile(dst,'w',compression=zipfile.ZIP_STORED) as zo:
+              for it in zi.infolist():
+                  if it.filename=='lib/armeabi-v7a/libgifimage.so':
+                      zo.write('work/libgifimage_p.so',it.filename)
+                  else:
+                      zo.writestr(it, zi.read(it.filename))
+              zo.write('work/libfrida-gadget.so','lib/armeabi-v7a/libfrida-gadget.so')
+              zo.write('zombie-tsunami/frida-assets/libfrida-gadget.config.so','lib/armeabi-v7a/libfrida-gadget.config.so')
+              zo.write('zombie-tsunami/frida-assets/libfrida-gadget.script.so','lib/armeabi-v7a/libfrida-gadget.script.so')
+          print('size:', os.path.getsize(dst)//1048576, 'MB')
+          z1=zipfile.ZipFile(src); z2=zipfile.ZipFile(dst)
+          for n in z1.namelist():
+              if n.startswith('classes') and n.endswith('.dex'):
+                  h1=hashlib.md5(z1.read(n)).hexdigest(); h2=hashlib.md5(z2.read(n)).hexdigest()
+                  print(n, '✅ SAME' if h1==h2 else '❌ DIFF')
+          PYEOF
+      - name: Sign
+        run: |
+          curl -sL -o uber.jar https://github.com/patrickfav/uber-apk-signer/releases/download/v1.3.0/uber-apk-signer-1.3.0.jar
+          java -jar uber.jar -a work/game3_frida_v2.apk --allowResign -o work/signed
+          ls -lh work/signed/
+          java -jar uber.jar -a work/signed/*.apk --onlyVerify 2>&1 | grep -E "verified|INVALID"
+      - name: Publish
+        run: |
+          cp work/signed/*.apk work/AfterMotionZ_frida_v2.apk
+          gh release delete am-frida --yes --cleanup-tag --repo justaguyLV/game-mod-menus || true
+          gh release create am-frida work/AfterMotionZ_frida_v2.apk \
+            --repo justaguyLV/game-mod-menus \
+            --title "After Motion Z+ Frida v2 (DT_NEEDED, zero DEX change)" \
+            --notes "Frida injected via DT_NEEDED in libgifimage.so only. All 11 DEX files identical to original. Open any effect once, then get /sdcard/Android/data/com.alightcreative.motion/files/zt_crypto_log.txt"

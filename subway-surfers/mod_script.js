@@ -130,90 +130,68 @@ function hookSpendBlock() {
     }
 }
 
-// ---------- Android overlay menu (floating toggle buttons) ----------
+// ---------- In-game menu (attached to the game's own window, no permission needed) ----------
 function buildOverlayMenu() {
     Java.perform(function () {
         try {
-            var ActivityThread = Java.use("android.app.ActivityThread");
-            var app = ActivityThread.currentApplication();
-            if (!app) { setTimeout(buildOverlayMenu, 1500); return; }
-            var ctx = Java.cast(app.getApplicationContext(), Java.use("android.content.Context"));
+            var UnityPlayer = Java.use("com.unity3d.player.UnityPlayer");
+            var act = UnityPlayer.currentActivity.value;
+            if (!act) { setTimeout(buildOverlayMenu, 1500); return; }
 
-            var Settings = Java.use("android.provider.Settings");
-            var canDraw = true;
-            try {
-                canDraw = Settings.canDrawOverlays(ctx);
-            } catch (e) { canDraw = false; }
-
-            if (!canDraw) {
-                log("No overlay permission - opening the permission screen");
-                try {
-                    var Intent = Java.use("android.content.Intent");
-                    var Uri = Java.use("android.net.Uri");
-                    var it = Intent.$new("android.settings.action.MANAGE_OVERLAY_PERMISSION",
-                                         Uri.parse("package:" + ctx.getPackageName()));
-                    it.addFlags(0x10000000); // FLAG_ACTIVITY_NEW_TASK
-                    ctx.startActivity(it);
-                } catch (e) { log("permission screen failed: " + e); }
-                setTimeout(buildOverlayMenu, 4000); // retry until the user grants it
-                return;
-            }
-
-            var WindowManager = Java.use("android.view.WindowManager");
-            var LayoutParams = Java.use("android.view.WindowManager$LayoutParams");
-            var LinearLayout = Java.use("android.widget.LinearLayout");
+            var Runnable = Java.use("java.lang.Runnable");
+            var OnClick = Java.use("android.view.View$OnClickListener");
             var Button = Java.use("android.widget.Button");
+            var LinearLayout = Java.use("android.widget.LinearLayout");
+            var FrameLayout = Java.use("android.widget.FrameLayout");
+            var ViewGroup = Java.use("android.view.ViewGroup");
             var Gravity = Java.use("android.view.Gravity");
             var Color = Java.use("android.graphics.Color");
-            var PixelFormat = Java.use("android.graphics.PixelFormat");
 
-            var wm = Java.cast(ctx.getSystemService("window"), WindowManager);
+            var AddMenu = Java.registerClass({
+                name: "com.ssmod.AddMenu" + Math.floor(Math.random() * 100000),
+                implements: [Runnable],
+                methods: {
+                    run: function () {
+                        var layout = LinearLayout.$new(act);
+                        layout.setOrientation(1); // VERTICAL
+                        layout.setBackgroundColor(Color.argb(180, 0, 0, 0));
 
-            var TYPE_APPLICATION_OVERLAY = 2038; // Android 8+
-            var params = LayoutParams.$new(
-                LayoutParams.WRAP_CONTENT.value,
-                LayoutParams.WRAP_CONTENT.value,
-                TYPE_APPLICATION_OVERLAY,
-                LayoutParams.FLAG_NOT_FOCUSABLE.value,
-                PixelFormat.TRANSLUCENT.value
-            );
-            params.gravity.value = Gravity.TOP.value | Gravity.LEFT.value;
-            params.x.value = 20;
-            params.y.value = 100;
+                        function makeBtn(label, flag) {
+                            var b = Button.$new(act);
+                            function paint() {
+                                b.setText(flag ? label + ": " + (State[flag] ? "ON" : "OFF") : label);
+                            }
+                            paint();
+                            b.setTextColor(Color.WHITE.value);
+                            b.setOnClickListener(Java.registerClass({
+                                name: "com.ssmod.Click" + Math.floor(Math.random() * 100000),
+                                implements: [OnClick],
+                                methods: {
+                                    onClick: function (v) {
+                                        if (flag) State[flag] = !State[flag]; else State.giveBonus = true;
+                                        paint();
+                                        log((flag || "giveBonus") + " -> " + (flag ? State[flag] : true));
+                                    }
+                                }
+                            }).$new());
+                            return b;
+                        }
+                        layout.addView(makeBtn("COINS", "unlimitedCoins"));
+                        layout.addView(makeBtn("KEYS", "unlimitedKeys"));
+                        layout.addView(makeBtn("GIVE +999999", null));
 
-            var layout = LinearLayout.$new(ctx);
-            layout.setOrientation(LinearLayout.VERTICAL.value);
-            layout.setBackgroundColor(Color.argb(180, 0, 0, 0));
-
-            function makeBtn(text, onClick) {
-                var b = Button.$new(ctx);
-                b.setText(text);
-                b.setTextColor(Color.WHITE.value);
-                b.setOnClickListener(Java.registerClass({
-                    name: "com.ssmod.Click" + Math.floor(Math.random() * 100000),
-                    implements: [Java.use("android.view.View$OnClickListener").class],
-                    methods: { onClick: function (v) { onClick(); } }
-                }).$new());
-                return b;
-            }
-
-            layout.addView(makeBtn("COINS: ON", function () {
-                State.unlimitedCoins = !State.unlimitedCoins;
-                log("unlimitedCoins = " + State.unlimitedCoins);
-            }));
-            layout.addView(makeBtn("KEYS: ON", function () {
-                State.unlimitedKeys = !State.unlimitedKeys;
-                log("unlimitedKeys = " + State.unlimitedKeys);
-            }));
-            layout.addView(makeBtn("GIVE +999999", function () {
-                State.giveBonus = true;
-                log("Bonus requested");
-            }));
-
-            wm.addView(layout, params);
-            log("Overlay menu added");
+                        var decor = Java.cast(act.getWindow().getDecorView(), ViewGroup);
+                        var lp = FrameLayout.LayoutParams.$new(-2, -2, Gravity.TOP.value | Gravity.LEFT.value);
+                        lp.setMargins(20, 100, 0, 0);
+                        decor.addView(layout, lp);
+                        log("In-game menu added");
+                    }
+                }
+            });
+            act.runOnUiThread(AddMenu.$new());
         } catch (e) {
-            log("overlay build failed: " + e + "\n" + e.stack);
+            log("menu build failed: " + e + "\n" + e.stack);
+            setTimeout(buildOverlayMenu, 3000);
         }
     });
 }

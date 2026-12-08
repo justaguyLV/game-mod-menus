@@ -146,7 +146,16 @@ function buildOverlayMenu() {
             } catch (e) { canDraw = false; }
 
             if (!canDraw) {
-                log("No overlay permission - menu will auto-apply cheats without UI");
+                log("No overlay permission - opening the permission screen");
+                try {
+                    var Intent = Java.use("android.content.Intent");
+                    var Uri = Java.use("android.net.Uri");
+                    var it = Intent.$new("android.settings.action.MANAGE_OVERLAY_PERMISSION",
+                                         Uri.parse("package:" + ctx.getPackageName()));
+                    it.addFlags(0x10000000); // FLAG_ACTIVITY_NEW_TASK
+                    ctx.startActivity(it);
+                } catch (e) { log("permission screen failed: " + e); }
+                setTimeout(buildOverlayMenu, 4000); // retry until the user grants it
                 return;
             }
 

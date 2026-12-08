@@ -1,0 +1,71 @@
+name: Test APK on Emulator
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Download cracked APK from release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download am-cracked --pattern "AfterMotion_FINAL.apk" -D .
+          ls -lh AfterMotion_FINAL.apk
+
+      - name: Run emulator + get logcat
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          profile: pixel_4
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -memory 2048
+          disable-animations: true
+          script: |
+            echo "=== Emulator ready ==="
+            adb devices
+
+            echo "=== Installing APK ==="
+            adb install -r AfterMotion_FINAL.apk && echo "INSTALL OK" || echo "INSTALL FAILED"
+
+            echo "=== Clearing logcat ==="
+            adb logcat -c
+
+            echo "=== Launching app ==="
+            adb shell am start -n com.alightcreative.motion/.activities.SplashActivity || \
+            adb shell monkey -p com.alightcreative.motion -c android.intent.category.LAUNCHER 1
+
+            echo "=== Waiting 10s ==="
+            sleep 10
+
+            echo "=== LOGCAT OUTPUT ==="
+            adb logcat -d > /tmp/full_logcat.txt
+            grep -E "FATAL|AndroidRuntime|art\s|dlopen|System.err|libc\s|signal|crash|die|abort|pairip|strxid|satriyaid|dcc|com.alightcreative" /tmp/full_logcat.txt | head -100
+
+            echo "=== CRASH DETAILS ==="
+            grep -A 30 "FATAL EXCEPTION" /tmp/full_logcat.txt | head -80
+
+      - name: Upload logcat
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logcat
+          path: /tmp/full_logcat.txt
+
+      - name: Save logcat to release
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp /tmp/full_logcat.txt ./logcat.txt 2>/dev/null || echo "no logcat" > ./logcat.txt
+          gh release upload am-cracked logcat.txt --clobber || true

@@ -63,7 +63,9 @@ jobs:
         run: |
           cp work/signed/*.apk work/AfterMotionZ_frida_v2.apk
           gh release delete am-frida --yes --cleanup-tag --repo justaguyLV/game-mod-menus || true
-          gh release create am-frida work/AfterMotionZ_frida_v2.apk \
+          gh release create am-frida \
             --repo justaguyLV/game-mod-menus \
-            --title "After Motion Z+ Frida v2 (DT_NEEDED, zero DEX change)" \
-            --notes "Frida injected via DT_NEEDED in libgifimage.so only. All 11 DEX files identical to original. Open any effect once, then get /sdcard/Android/data/com.alightcreative.motion/files/zt_crypto_log.txt"
+            --title "After Motion Z+ Frida v2 (zero DEX change)" \
+            --notes "DT_NEEDED injection only"
+          gh release upload am-frida work/AfterMotionZ_frida_v2.apk \
+            --repo justaguyLV/game-mod-menus

@@ -48,23 +48,14 @@ jobs:
       - name: Patch libmain.so (DT_NEEDED -> frida-gadget). base.apk is NOT touched, no apktool rebuild
         run: |
           exec > >(tee -a "$GITHUB_WORKSPACE/build.log") 2>&1
-          pip install --quiet lief
-          command -v zip >/dev/null || sudo apt-get install -y -qq zip
+          sudo apt-get install -y -qq patchelf zip
           SPLIT="$PWD/work/apks/split_config.$ARCH.apk"
           [ -f "$SPLIT" ] || { echo "native split not found: $SPLIT"; ls work/apks; exit 1; }
           mkdir -p work/libroot/lib/$LIBDIR work/orig
           unzip -o -q "$SPLIT" "lib/$LIBDIR/libmain.so" -d work/orig
-          python3 - <<PY
-          import lief
-          src = "work/orig/lib/$LIBDIR/libmain.so"
-          dst = "work/libroot/lib/$LIBDIR/libmain.so"
-          b = lief.parse(src)
-          b.add(lief.ELF.DynamicEntryLibrary("libfrida-gadget.so"))
-          b.write(dst)
-          needs = [e.name for e in lief.parse(dst).dynamic_entries if e.tag == lief.ELF.DynamicEntry.TAG.NEEDED]
-          print("libmain.so DT_NEEDED:", needs)
-          assert "libfrida-gadget.so" in needs
-          PY
+          cp "work/orig/lib/$LIBDIR/libmain.so" "work/libroot/lib/$LIBDIR/libmain.so"
+          patchelf --add-needed libfrida-gadget.so "work/libroot/lib/$LIBDIR/libmain.so"
+          readelf -d "work/libroot/lib/$LIBDIR/libmain.so" | grep -q "libfrida-gadget.so" || { echo "DT_NEEDED patch failed"; exit 1; }
           readelf -d work/libroot/lib/$LIBDIR/libmain.so | grep -E "NEEDED|SONAME" || true
           cp work/libfrida-gadget.so work/libroot/lib/$LIBDIR/libfrida-gadget.so
           cp subway-surfers/gadget-config.json work/libroot/lib/$LIBDIR/libfrida-gadget.config.so

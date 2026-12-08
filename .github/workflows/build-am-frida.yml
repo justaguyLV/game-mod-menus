@@ -32,15 +32,37 @@ jobs:
       - name: Decode APK, strip PairIP license check, inject gadget loadLibrary call
         run: |
           curl -sL -o apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar
+          # Decode smali only (no resources) for patching
           java -jar apktool.jar d -f -r -o work/src work/game3.apk
           python3 zombie-tsunami/patch_license.py work/src/smali_classes2
           python3 zombie-tsunami/patch_frida_gadget.py work/src/smali_classes2
           python3 zombie-tsunami/patch_signature_check.py work/src/smali_classes2
-          mkdir -p work/src/lib/armeabi-v7a
-          cp work/libfrida-gadget.so work/src/lib/armeabi-v7a/libfrida-gadget.so
-          cp zombie-tsunami/frida-assets/libfrida-gadget.config.so work/src/lib/armeabi-v7a/libfrida-gadget.config.so
-          cp zombie-tsunami/frida-assets/libfrida-gadget.script.so work/src/lib/armeabi-v7a/libfrida-gadget.script.so
-          java -jar apktool.jar b work/src -o work/game3-frida-unsigned.apk
+          # Re-encode patched smali back to dex using baksmali/smali
+          curl -sL -o smali.jar https://github.com/JesusFreke/smali/releases/download/v2.5.2/smali-2.5.2.jar
+          # Build each smali folder into dex
+          for sdir in work/src/smali work/src/smali_classes2 work/src/smali_classes3 work/src/smali_classes4 work/src/smali_classes5 work/src/smali_classes6 work/src/smali_classes7 work/src/smali_classes8 work/src/smali_classes9 work/src/smali_classes10 work/src/smali_classes11; do
+            if [ -d "$sdir" ]; then
+              idx=$(echo "$sdir" | sed 's/.*smali_classes/classes/;s/work\/src\/smali$/classes/')
+              java -jar smali.jar assemble "$sdir" -o "work/${idx}.dex"
+              echo "Built $sdir -> work/${idx}.dex"
+            fi
+          done
+          ls -la work/*.dex
+          # Copy original APK as base, then replace dex files and add frida libs
+          cp work/game3.apk work/game3-frida-unsigned.apk
+          mkdir -p work/lib_inject/lib/armeabi-v7a
+          cp work/libfrida-gadget.so work/lib_inject/lib/armeabi-v7a/libfrida-gadget.so
+          cp zombie-tsunami/frida-assets/libfrida-gadget.config.so work/lib_inject/lib/armeabi-v7a/libfrida-gadget.config.so
+          cp zombie-tsunami/frida-assets/libfrida-gadget.script.so work/lib_inject/lib/armeabi-v7a/libfrida-gadget.script.so
+          # Inject dex files into original APK (preserves original resources/compression)
+          cd work
+          for dex in *.dex; do
+            zip -0 game3-frida-unsigned.apk "$dex"
+            echo "Injected $dex"
+          done
+          cd lib_inject && zip -0 ../game3-frida-unsigned.apk lib/armeabi-v7a/libfrida-gadget.so lib/armeabi-v7a/libfrida-gadget.config.so lib/armeabi-v7a/libfrida-gadget.script.so
+          cd ../..
+          ls -lh work/game3-frida-unsigned.apk
       - name: Sign
         run: |
           set -o pipefail

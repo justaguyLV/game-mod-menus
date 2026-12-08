@@ -24,6 +24,20 @@ var State = {
     giveBonus: false
 };
 
+
+function toast(act, text) {
+    try {
+        var Runnable = Java.use("java.lang.Runnable");
+        var Toast = Java.use("android.widget.Toast");
+        var T = Java.registerClass({
+            name: "com.ssmod.Toast" + Math.floor(Math.random() * 100000),
+            implements: [Runnable],
+            methods: { run: function () { try { Toast.makeText(act, text, 1).show(); } catch (e) {} } }
+        });
+        act.runOnUiThread(T.$new());
+    } catch (e) { flog("toast failed: " + e); }
+}
+
 // ---------- IL2CPP raw API helpers ----------
 function getIl2CppModule() {
     var mods = Process.enumerateModules();
@@ -200,11 +214,13 @@ function buildOverlayMenu() {
                         lp.setMargins(20, 100, 0, 0);
                         decor.addView(layout, lp);
                         flog("In-game menu added");
-                      } catch (e) { flog("menu run failed: " + e + "\n" + e.stack); }
+                        toast(act, "SSMOD: menu added");
+                      } catch (e) { flog("menu run failed: " + e + "\n" + e.stack); toast(act, "SSMOD: menu FAILED " + e); }
                     }
                 }
             });
             flog("menu: activity found, adding view");
+            toast(act, "SSMOD: script loaded");
             act.runOnUiThread(AddMenu.$new());
         } catch (e) {
             flog("menu build failed: " + e + "\n" + e.stack);

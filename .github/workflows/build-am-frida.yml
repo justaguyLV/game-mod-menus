@@ -35,6 +35,7 @@ jobs:
           java -jar apktool.jar d -f -r -o work/src work/game3.apk
           python3 zombie-tsunami/patch_license.py work/src/smali_classes2
           python3 zombie-tsunami/patch_frida_gadget.py work/src/smali_classes2
+          python3 zombie-tsunami/patch_signature_check.py work/src/smali_classes2
           mkdir -p work/src/lib/armeabi-v7a
           cp work/libfrida-gadget.so work/src/lib/armeabi-v7a/libfrida-gadget.so
           cp zombie-tsunami/frida-assets/libfrida-gadget.config.so work/src/lib/armeabi-v7a/libfrida-gadget.config.so
@@ -57,4 +58,3 @@ jobs:
           FILES="work/sign.log"
           [ -f work/AfterMotionZ_frida.apk ] && FILES="$FILES work/AfterMotionZ_frida.apk"
           gh release create am-frida $FILES --title "After Motion Z+ with Frida gadget" --notes "For local crypto key research only. If APK present: install over the original, open any effect once, then pull /sdcard/Android/data/com.alightcreative.motion/files/zt_crypto_log.txt. sign.log always included for debugging."
-

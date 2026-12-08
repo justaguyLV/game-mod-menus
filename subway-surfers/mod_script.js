@@ -25,18 +25,38 @@ var State = {
 };
 
 
-function toast(act, text) {
+function toast(ctx, text) {
     try {
         var Runnable = Java.use("java.lang.Runnable");
         var Toast = Java.use("android.widget.Toast");
+        var Handler = Java.use("android.os.Handler");
+        var Looper = Java.use("android.os.Looper");
         var T = Java.registerClass({
             name: "com.ssmod.Toast" + Math.floor(Math.random() * 100000),
             implements: [Runnable],
-            methods: { run: function () { try { Toast.makeText(act, text, 1).show(); } catch (e) {} } }
+            methods: { run: function () { try { Toast.makeText(ctx, text, 1).show(); } catch (e) {} } }
         });
-        act.runOnUiThread(T.$new());
+        Handler.$new(Looper.getMainLooper()).post(T.$new());
     } catch (e) { flog("toast failed: " + e); }
 }
+
+// This game uses unityplayer.UnityActivity (not com.unity3d.player.UnityPlayer.currentActivity),
+// so find the live activity through ActivityThread instead.
+function getActivity() {
+    var AT = Java.use("android.app.ActivityThread");
+    var at = AT.currentActivityThread();
+    var map = Java.cast(at.mActivities.value, Java.use("android.util.ArrayMap"));
+    var ACR = Java.use("android.app.ActivityThread$ActivityClientRecord");
+    var found = null;
+    for (var i = 0; i < map.size(); i++) {
+        var rec = Java.cast(map.valueAt(i), ACR);
+        var a = rec.activity.value;
+        if (a) found = a;
+    }
+    return found;
+}
+
+var shownStart = false;
 
 // ---------- IL2CPP raw API helpers ----------
 function getIl2CppModule() {
@@ -162,9 +182,15 @@ function hookSpendBlock() {
 function buildOverlayMenu() {
     Java.perform(function () {
         try {
-            var UnityPlayer = Java.use("com.unity3d.player.UnityPlayer");
-            var act = UnityPlayer.currentActivity.value;
-            if (!act) { setTimeout(buildOverlayMenu, 1500); return; }
+            if (!shownStart) {
+                shownStart = true;
+                var appCtx = Java.use("android.app.ActivityThread").currentApplication();
+                flog("menu stage reached");
+                toast(appCtx, "SSMOD: script running");
+            }
+            var act = getActivity();
+            if (!act) { flog("no activity yet, retry"); setTimeout(buildOverlayMenu, 2000); return; }
+            flog("activity: " + act.getClass().getName());
 
             var Runnable = Java.use("java.lang.Runnable");
             var OnClick = Java.use("android.view.View$OnClickListener");
@@ -219,8 +245,7 @@ function buildOverlayMenu() {
                     }
                 }
             });
-            flog("menu: activity found, adding view");
-            toast(act, "SSMOD: script loaded");
+            flog("menu: adding view");
             act.runOnUiThread(AddMenu.$new());
         } catch (e) {
             flog("menu build failed: " + e + "\n" + e.stack);

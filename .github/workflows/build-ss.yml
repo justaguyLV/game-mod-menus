@@ -3,8 +3,8 @@ on:
   workflow_dispatch:
     inputs:
       arch:
-        description: "arm64_v8a or armeabi_v7a"
-        default: "arm64_v8a"
+        description: "armeabi_v7a or arm64_v8a (auto-detected from the .apks if it only has one)"
+        default: "armeabi_v7a"
 permissions:
   contents: write
 jobs:
@@ -12,7 +12,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      ARCH: ${{ inputs.arch }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -24,51 +23,56 @@ jobs:
         run: |
           exec > >(tee -a "$GITHUB_WORKSPACE/build.log") 2>&1
           mkdir -p work/apks
-          TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" --jq '[.[] | select(any(.assets[]; .name | test("Subway")))][0].tag_name')
+          TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" --jq '[.[] | select(any(.assets[]; .name | test("^Subway")))][0].tag_name')
           echo "tag: $TAG"
           gh release download "$TAG" --pattern 'Subway*.apks' --dir work
           unzip -o "$(ls work/Subway*.apks | head -1)" -d work/apks
           ls -la work/apks
-      - name: Get frida-gadget 16.7.19 (last release with the Java bridge built in)
+      - name: Pick ABI + get frida-gadget 16.7.19
         run: |
           exec > >(tee -a "$GITHUB_WORKSPACE/build.log") 2>&1
+          ARCH="${{ inputs.arch }}"
+          SPLITS=$(ls work/apks | grep -E 'split_config\.(armeabi_v7a|arm64_v8a)\.apk' || true)
+          echo "abi splits in bundle: $SPLITS"
+          if [ "$(echo "$SPLITS" | wc -w)" = "1" ]; then
+            ARCH=$(echo "$SPLITS" | sed -E 's/split_config\.(.*)\.apk/\1/')
+          fi
+          echo "ARCH=$ARCH" >> "$GITHUB_ENV"
+          echo "LIBDIR=$(echo "$ARCH" | tr '_' '-')" >> "$GITHUB_ENV"
           if [ "$ARCH" = "arm64_v8a" ]; then A=arm64; else A=arm; fi
           curl -sL -o work/gadget.so.xz "https://github.com/frida/frida/releases/download/16.7.19/frida-gadget-16.7.19-android-$A.so.xz"
           xz -d work/gadget.so.xz
           mv work/gadget.so work/libfrida-gadget.so
+          file work/libfrida-gadget.so || true
           ls -la work/libfrida-gadget.so
-      - name: Inject the gadget loader into base.apk
+      - name: Patch libmain.so (DT_NEEDED -> frida-gadget). base.apk is NOT touched, no apktool rebuild
         run: |
           exec > >(tee -a "$GITHUB_WORKSPACE/build.log") 2>&1
-          curl -sL -o apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar
-          java -jar apktool.jar d -f -r -o work/src work/apks/base.apk
-          APP=$(find work/src -name 'SubwayApplication.smali' | head -1)
-          if [ -z "$APP" ]; then
-            echo "SubwayApplication.smali not found. Candidate Application classes:"
-            grep -rl '.super Landroid/app/Application;' work/src --include=*.smali | head
-            exit 1
-          fi
-          echo "patching $APP"
-          python3 subway-surfers/patch_subway.py "$APP"
-          mkdir -p work/final
-          java -jar apktool.jar b work/src -o work/final/base.apk
-      - name: Put the gadget + menu script into the native-lib split
-        run: |
-          exec > >(tee -a "$GITHUB_WORKSPACE/build.log") 2>&1
-          LIBDIR=$(echo "$ARCH" | tr '_' '-')
-          echo "apks in bundle:"; ls -la work/apks
-          SPLIT=$(ls "$PWD"/work/apks/*.apk | grep -iE "$ARCH|$LIBDIR" | head -1)
-          [ -n "$SPLIT" ] || { echo "native split not found"; exit 1; }
-          echo "using split: $SPLIT"
+          pip install --quiet lief
           command -v zip >/dev/null || sudo apt-get install -y -qq zip
-          mkdir -p work/libroot/lib/$LIBDIR
+          SPLIT="$PWD/work/apks/split_config.$ARCH.apk"
+          [ -f "$SPLIT" ] || { echo "native split not found: $SPLIT"; ls work/apks; exit 1; }
+          mkdir -p work/libroot/lib/$LIBDIR work/orig
+          unzip -o -q "$SPLIT" "lib/$LIBDIR/libmain.so" -d work/orig
+          python3 - <<PY
+          import lief
+          src = "work/orig/lib/$LIBDIR/libmain.so"
+          dst = "work/libroot/lib/$LIBDIR/libmain.so"
+          b = lief.parse(src)
+          b.add(lief.ELF.DynamicEntryLibrary("libfrida-gadget.so"))
+          b.write(dst)
+          needs = [e.name for e in lief.parse(dst).dynamic_entries if e.tag == lief.ELF.DynamicEntry.TAG.NEEDED]
+          print("libmain.so DT_NEEDED:", needs)
+          assert "libfrida-gadget.so" in needs
+          PY
+          readelf -d work/libroot/lib/$LIBDIR/libmain.so | grep -E "NEEDED|SONAME" || true
           cp work/libfrida-gadget.so work/libroot/lib/$LIBDIR/libfrida-gadget.so
           cp subway-surfers/gadget-config.json work/libroot/lib/$LIBDIR/libfrida-gadget.config.so
           cp subway-surfers/mod_script.js work/libroot/lib/$LIBDIR/libfrida-gadget.script.so
           (cd work/libroot && zip -0 -r "$SPLIT" lib)
-          for f in work/apks/*.apk; do
-            [ "$(basename "$f")" = "base.apk" ] || cp "$f" work/final/
-          done
+          unzip -l "$SPLIT" | grep -E "libmain|frida"
+          mkdir -p work/final
+          cp work/apks/*.apk work/final/
           ls -la work/final
       - name: Sign everything with one key and bundle
         run: |
@@ -91,4 +95,4 @@ jobs:
           [ -f build.log ] && FILES="$FILES build.log"
           [ -f work/sign.log ] && FILES="$FILES work/sign.log"
           [ -f work/SubwaySurfers-Menu.apks ] && FILES="$FILES work/SubwaySurfers-Menu.apks"
-          gh release create ss-menu $FILES --title "Subway Surfers menu build" --notes "Personal build with the in-game menu (split APK bundle). Uninstall the original first, then install the .apks with a split installer."
+          gh release create ss-menu $FILES --title "Subway Surfers menu build (v3)" --notes "v3: no dex patching (gadget injected through libmain.so DT_NEEDED), hardened script. Uninstall the original first, then install the .apks with a split installer. After a run, the script log is at Android/data/com.kiloo.subwaysurf/files/ssmod.log"

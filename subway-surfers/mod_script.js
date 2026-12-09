@@ -257,6 +257,14 @@ function buildOverlayMenu() {
 // ---------- Main ----------
 function main() {
     log("=== Subway Surfers mod script attached, pid=" + Process.id + " ===");
+    flog("=== script attached, pid=" + Process.id + " ===");
+    Java.perform(function () {
+        try {
+            var app = Java.use("android.app.ActivityThread").currentApplication();
+            toast(app, "SSMOD ALIVE");
+            flog("initial toast shown");
+        } catch (e) { flog("initial toast failed: " + e); }
+    });
 
     var mod = null;
     var tries = 0;

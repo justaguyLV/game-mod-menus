@@ -47,11 +47,11 @@ jobs:
 
       - name: Decode base.apk only (for smali patch)
         run: |
-          java -jar apktool.jar d -f -o work/src_base work/extracted/base.apk 2>&1 | tail -10
+          java -jar apktool.jar d -f -r -o work/src_base work/extracted/base.apk 2>&1 | tail -10
 
       - name: Decode arm split only (for adding frida libs)
         run: |
-          java -jar apktool.jar d -f -o work/src_arm work/extracted/split_config.armeabi_v7a.apk 2>&1 | tail -10
+          java -jar apktool.jar d -f -r -o work/src_arm work/extracted/split_config.armeabi_v7a.apk 2>&1 | tail -10
 
       - name: Get frida-gadget (armeabi-v7a)
         run: |

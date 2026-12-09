@@ -39,19 +39,35 @@ jobs:
           gh release download "${{ inputs.release_tag }}" --pattern "*.apks" -D work
           ls -lh work
 
-      - name: Extract base + arm split (NO merging - keep them as separate split APKs)
+      - name: Extract base + arm split (pristine originals, kept untouched)
         run: |
           mkdir -p work/extracted
           unzip -o -q work/*.apks -d work/extracted
           ls -lh work/extracted
 
-      - name: Decode base.apk only (for smali patch)
+      - name: Decode base.apk for smali patching (resources/manifest will be discarded later)
         run: |
           java -jar apktool.jar d -f -r -o work/src_base work/extracted/base.apk 2>&1 | tail -10
 
-      - name: Decode arm split only (for adding frida libs)
+      - name: Patch SubwayApplication to load the frida gadget
         run: |
-          java -jar apktool.jar d -f -r -o work/src_arm work/extracted/split_config.armeabi_v7a.apk 2>&1 | tail -10
+          APP_SMALI=$(find work/src_base -path "*sybogames/chili/SubwayApplication.smali")
+          echo "Found: $APP_SMALI"
+          python3 subway-surfers/patch_subway.py "$APP_SMALI"
+          cat "$APP_SMALI"
+
+      - name: Rebuild base.apk via apktool (only used to get the patched dex files)
+        run: |
+          java -jar apktool.jar b work/src_base -o work/base_apktool_rebuilt.apk 2>&1 | tail -15
+
+      - name: Surgically splice patched dex into PRISTINE original base.apk
+        run: |
+          python3 subway-surfers/splice_dex.py \
+            work/extracted/base.apk \
+            work/base_apktool_rebuilt.apk \
+            work/base_spliced.apk
+          unzip -t work/base_spliced.apk > work/base_ziptest.log 2>&1 && echo ZIP_OK || echo ZIP_BAD
+          tail -5 work/base_ziptest.log
 
       - name: Get frida-gadget (armeabi-v7a)
         run: |
@@ -60,31 +76,28 @@ jobs:
           mv work/gadget.so work/libfrida-gadget.so
           ls -lh work/libfrida-gadget.so
 
-      - name: Patch base.apk's SubwayApplication to load the gadget
+      - name: Prepare extra frida files for the ARM split
         run: |
-          APP_SMALI=$(find work/src_base -path "*sybogames/chili/SubwayApplication.smali")
-          echo "Found: $APP_SMALI"
-          python3 subway-surfers/patch_subway.py "$APP_SMALI"
-          cat "$APP_SMALI"
+          mkdir -p work/extra/lib/armeabi-v7a
+          cp work/libfrida-gadget.so work/extra/lib/armeabi-v7a/libfrida-gadget.so
+          cp subway-surfers/gadget-config.json work/extra/lib/armeabi-v7a/libfrida-gadget.config.so
+          cp subway-surfers/mod_script.js work/extra/lib/armeabi-v7a/libfrida-gadget.script.so
 
-      - name: Inject frida gadget files into the ARM split's existing lib folder
+      - name: Splice frida files into PRISTINE original arm split (no apktool rebuild needed, no dex to replace)
         run: |
-          ls work/src_arm/lib/armeabi-v7a/ | wc -l
-          cp work/libfrida-gadget.so work/src_arm/lib/armeabi-v7a/libfrida-gadget.so
-          cp subway-surfers/gadget-config.json work/src_arm/lib/armeabi-v7a/libfrida-gadget.config.so
-          cp subway-surfers/mod_script.js work/src_arm/lib/armeabi-v7a/libfrida-gadget.script.so
-          ls work/src_arm/lib/armeabi-v7a/ | grep frida
-
-      - name: Build both APKs separately (no merge, splits stay splits)
-        run: |
-          java -jar apktool.jar b work/src_base -o work/base-mod-unsigned.apk 2>&1 | tail -15
-          java -jar apktool.jar b work/src_arm -o work/arm-mod-unsigned.apk 2>&1 | tail -15
+          python3 subway-surfers/splice_dex.py \
+            work/extracted/split_config.armeabi_v7a.apk \
+            work/extracted/split_config.armeabi_v7a.apk \
+            work/arm_spliced.apk \
+            work/extra
+          unzip -t work/arm_spliced.apk > work/arm_ziptest.log 2>&1 && echo ZIP_OK || echo ZIP_BAD
+          tail -5 work/arm_ziptest.log
 
       - name: Sign BOTH apks with the SAME shared keystore
         run: |
           mkdir -p work/signed
           java -jar uber.jar \
-            -a work/base-mod-unsigned.apk work/arm-mod-unsigned.apk \
+            -a work/base_spliced.apk work/arm_spliced.apk \
             --ks work/shared.keystore --ksAlias sharedkey \
             --ksPass android123 --ksKeyPass android123 \
             --allowResign -o work/signed 2>&1 | tee work/sign.log
@@ -92,10 +105,21 @@ jobs:
 
       - name: Rename outputs clearly
         run: |
-          cp work/signed/base-mod-unsigned-aligned-signed.apk work/SubwaySurfers_base_MOD.apk 2>/dev/null || \
           cp $(ls work/signed/*.apk | grep -i base) work/SubwaySurfers_base_MOD.apk
           cp $(ls work/signed/*.apk | grep -i arm) work/SubwaySurfers_armv7a_MOD.apk
           ls -lh work/SubwaySurfers_base_MOD.apk work/SubwaySurfers_armv7a_MOD.apk
+
+      - name: Verify manifest/resources are byte-identical to original
+        run: |
+          python3 - <<'PYEOF'
+          import zipfile
+          orig = zipfile.ZipFile("work/extracted/base.apk")
+          final = zipfile.ZipFile("work/SubwaySurfers_base_MOD.apk")
+          for name in ["resources.arsc", "AndroidManifest.xml"]:
+              a = orig.read(name)
+              b = final.read(name)
+              print(name, "IDENTICAL" if a == b else "DIFFERENT!!")
+          PYEOF
 
       - name: Publish
         if: always()
@@ -103,9 +127,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete subway-mod --yes --cleanup-tag 2>/dev/null || true
-          FILES="work/sign.log"
+          FILES="work/sign.log work/base_ziptest.log work/arm_ziptest.log"
           [ -f work/SubwaySurfers_base_MOD.apk ] && FILES="$FILES work/SubwaySurfers_base_MOD.apk"
           [ -f work/SubwaySurfers_armv7a_MOD.apk ] && FILES="$FILES work/SubwaySurfers_armv7a_MOD.apk"
           gh release create subway-mod $FILES \
-            --title "Subway Surfers - Max Resources Mod (split APKs)" \
-            --notes "Two files, both signed with the SAME certificate: SubwaySurfers_base_MOD.apk (patched to load Frida) and SubwaySurfers_armv7a_MOD.apk (carries the native libs + the mod script). Install BOTH together using the 'SAI (Split APKs Installer)' app from F-Droid or GitHub (github.com/Aefyr/SAI) - select both files at once, SAI installs them as one app. Do not install base alone, it has no native libs/CPU support without the split."
+            --title "Subway Surfers - Max Resources Mod (surgical splice)" \
+            --notes "Dex patched via apktool, then surgically spliced into the PRISTINE original APK zip - AndroidManifest.xml and resources.arsc are kept byte-identical to the Play Store original, avoiding apktool's broken re-encoding of modern (API 36) manifests. Install BOTH files together using SAI or similar split-APK installer app."

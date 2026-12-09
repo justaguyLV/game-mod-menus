@@ -35,17 +35,18 @@ jobs:
           set +e
           cd work/il2cpp
           export DOTNET_ROLL_FORWARD=LatestMajor
-          echo "y" | dotnet "$GITHUB_WORKSPACE/work/dumper/Il2CppDumper.dll" libil2cpp.so global-metadata.dat out > ../dumper.log 2>&1
+          echo "" | timeout 60 dotnet "$GITHUB_WORKSPACE/work/dumper/Il2CppDumper.dll" libil2cpp.so global-metadata.dat out < /dev/null > ../dumper.log 2>&1
           echo "exit code: $?" >> ../dumper.log
+          echo "--- out dir ---" >> ../dumper.log
+          ls -la out >> ../dumper.log 2>&1
           cat ../dumper.log
-          ls -la out 2>/dev/null || echo "no out dir"
-      - name: Publish dump.cs and whatever we got
+      - name: Publish whatever we got
         if: always()
         run: |
-          gzip -kf work/il2cpp/out/dump.cs 2>/dev/null || true
+          cd work/il2cpp
+          tar -czf ../out.tar.gz out 2>/dev/null || true
+          cd ../..
           gh release delete ss-dump --yes --cleanup-tag || true
           FILES="work/dumper.log"
-          for f in work/il2cpp/out/dump.cs.gz work/il2cpp/out/script.json work/il2cpp/out/stringliteral.json; do
-            [ -f "$f" ] && FILES="$FILES $f"
-          done
-          gh release create ss-dump $FILES --title "Subway Surfers Il2CppDumper output" --notes "dumper.log always included; dump.cs etc if the dump succeeded"
+          [ -f work/out.tar.gz ] && FILES="$FILES work/out.tar.gz"
+          gh release create ss-dump $FILES --title "Subway Surfers Il2CppDumper output" --notes "dumper.log always; out.tar.gz (whole out/ dir) if it exists"

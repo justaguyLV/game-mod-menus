@@ -43,19 +43,20 @@ jobs:
         run: |
           set +e
           cd work/il2cpp
+          mkdir -p "$PWD/out"
           export DOTNET_ROLL_FORWARD=LatestMajor
-          echo "" | timeout 60 dotnet "$GITHUB_WORKSPACE/work/dumper/Il2CppDumper.dll" libil2cpp.so global-metadata.dat out < /dev/null > ../dumper.log 2>&1
+          echo "" | timeout 90 dotnet "$GITHUB_WORKSPACE/work/dumper/Il2CppDumper.dll" "$PWD/libil2cpp.so" "$PWD/global-metadata.dat" "$PWD/out" < /dev/null > ../dumper.log 2>&1
           echo "exit code: $?" >> ../dumper.log
-          echo "--- full cwd listing ---" >> ../dumper.log
-          find . -newer ../dumper.log -maxdepth 3 >> ../dumper.log 2>&1
-          find . -iname "dump.cs" -o -iname "script.json" -o -iname "*.dll" >> ../dumper.log 2>&1
-          ls -la . >> ../dumper.log 2>&1
+          echo "--- out dir ---" >> ../dumper.log
+          ls -la out >> ../dumper.log 2>&1
+          echo "--- system-wide search for dump.cs (last 5 min) ---" >> ../dumper.log
+          find / -xdev -mmin -5 \( -iname "dump.cs" -o -iname "script.json" -o -iname "DummyDll" \) 2>/dev/null >> ../dumper.log
           cat ../dumper.log
       - name: Publish whatever we got
         if: always()
         run: |
           cd work/il2cpp
-          tar -czf ../out.tar.gz --exclude=libil2cpp.so --exclude=global-metadata.dat . 2>/dev/null || true
+          tar -czf ../out.tar.gz out 2>/dev/null || true
           cd ../..
           gh release delete ss-dump --yes --cleanup-tag || true
           FILES="work/dumper.log"

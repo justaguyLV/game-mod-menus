@@ -28,6 +28,15 @@ jobs:
         run: |
           curl -sL -o work/dumper.zip https://github.com/Perfare/Il2CppDumper/releases/download/v6.7.46/Il2CppDumper-net6-v6.7.46.zip
           unzip -o -q work/dumper.zip -d work/dumper
+          cat work/dumper/config.json
+          python3 -c "
+          import json
+          p = 'work/dumper/config.json'
+          c = json.load(open(p))
+          c['RequireAnyKey'] = False
+          json.dump(c, open(p, 'w'), indent=2)
+          "
+          cat work/dumper/config.json
           ls -la work/dumper
           dotnet --version
       - name: Run Il2CppDumper

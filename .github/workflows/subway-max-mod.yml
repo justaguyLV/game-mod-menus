@@ -23,30 +23,35 @@ jobs:
           curl -sL -o apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar
           curl -sL -o uber.jar https://github.com/patrickfav/uber-apk-signer/releases/download/v1.3.0/uber-apk-signer-1.3.0.jar
 
+      - name: Make a single shared keystore (so both APKs get the SAME certificate)
+        run: |
+          keytool -genkeypair -v -keystore work_shared.keystore -alias sharedkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass android123 -keypass android123 \
+            -dname "CN=Subway Mod, OU=Mod, O=Mod, L=XX, S=XX, C=US"
+          mkdir -p work
+          mv work_shared.keystore work/shared.keystore
+
       - name: Download Subway Surf apks bundle
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p work
           gh release download "${{ inputs.release_tag }}" --pattern "*.apks" -D work
           ls -lh work
 
-      - name: Extract base + arm split
+      - name: Extract base + arm split (NO merging - keep them as separate split APKs)
         run: |
           mkdir -p work/extracted
           unzip -o -q work/*.apks -d work/extracted
           ls -lh work/extracted
 
-      - name: Decode base.apk (full, with resources + smali)
+      - name: Decode base.apk only (for smali patch)
         run: |
-          java -jar apktool.jar d -f -o work/src work/extracted/base.apk 2>&1 | tail -15
+          java -jar apktool.jar d -f -o work/src_base work/extracted/base.apk 2>&1 | tail -10
 
-      - name: Decode arm split (libs only) and copy .so into base decode
+      - name: Decode arm split only (for adding frida libs)
         run: |
-          java -jar apktool.jar d -f -s -o work/src_arm work/extracted/split_config.armeabi_v7a.apk 2>&1 | tail -10
-          mkdir -p work/src/lib/armeabi-v7a
-          cp -v work/src_arm/lib/armeabi-v7a/*.so work/src/lib/armeabi-v7a/ 2>&1 | tail -30
-          ls work/src/lib/armeabi-v7a/ | wc -l
+          java -jar apktool.jar d -f -o work/src_arm work/extracted/split_config.armeabi_v7a.apk 2>&1 | tail -10
 
       - name: Get frida-gadget (armeabi-v7a)
         run: |
@@ -55,49 +60,42 @@ jobs:
           mv work/gadget.so work/libfrida-gadget.so
           ls -lh work/libfrida-gadget.so
 
-      - name: Patch Application class to load gadget
+      - name: Patch base.apk's SubwayApplication to load the gadget
         run: |
-          APP_SMALI=$(find work/src -path "*sybogames/chili/SubwayApplication.smali")
+          APP_SMALI=$(find work/src_base -path "*sybogames/chili/SubwayApplication.smali")
           echo "Found: $APP_SMALI"
           python3 subway-surfers/patch_subway.py "$APP_SMALI"
           cat "$APP_SMALI"
 
-      - name: Inject frida gadget files
+      - name: Inject frida gadget files into the ARM split's existing lib folder
         run: |
-          cp work/libfrida-gadget.so work/src/lib/armeabi-v7a/libfrida-gadget.so
-          cp subway-surfers/gadget-config.json work/src/lib/armeabi-v7a/libfrida-gadget.config.so
-          cp subway-surfers/mod_script.js work/src/lib/armeabi-v7a/libfrida-gadget.script.so
-          ls -la work/src/lib/armeabi-v7a/ | grep frida
+          ls work/src_arm/lib/armeabi-v7a/ | wc -l
+          cp work/libfrida-gadget.so work/src_arm/lib/armeabi-v7a/libfrida-gadget.so
+          cp subway-surfers/gadget-config.json work/src_arm/lib/armeabi-v7a/libfrida-gadget.config.so
+          cp subway-surfers/mod_script.js work/src_arm/lib/armeabi-v7a/libfrida-gadget.script.so
+          ls work/src_arm/lib/armeabi-v7a/ | grep frida
 
-      - name: Set required split properties to false (standalone single APK)
+      - name: Build both APKs separately (no merge, splits stay splits)
         run: |
-          python3 - <<'PYEOF'
-          import re
-          path = "work/src/AndroidManifest.xml"
-          s = open(path, encoding="utf-8").read()
-          s = re.sub(r'\s+android:requiredSplitTypes="[^"]*"', '', s)
-          s = re.sub(r'\s+android:splitTypes="[^"]*"', '', s)
-          s = re.sub(r'\s+android:isSplitRequired="[^"]*"', '', s)
-          open(path, "w", encoding="utf-8").write(s)
-          print("Manifest split attrs cleaned")
-          PYEOF
+          java -jar apktool.jar b work/src_base -o work/base-mod-unsigned.apk 2>&1 | tail -15
+          java -jar apktool.jar b work/src_arm -o work/arm-mod-unsigned.apk 2>&1 | tail -15
 
-      - name: Build modded APK
-        run: |
-          java -jar apktool.jar b work/src -o work/subway-modded-unsigned.apk 2>&1 | tail -30
-
-      - name: Sign
+      - name: Sign BOTH apks with the SAME shared keystore
         run: |
           mkdir -p work/signed
-          java -jar uber.jar -a work/subway-modded-unsigned.apk --allowResign -o work/signed 2>&1 | tee work/sign.log
-          cp work/signed/*.apk work/SubwaySurfers_MAXMOD.apk
-          ls -lh work/SubwaySurfers_MAXMOD.apk
+          java -jar uber.jar \
+            -a work/base-mod-unsigned.apk work/arm-mod-unsigned.apk \
+            --ks work/shared.keystore --ksAlias sharedkey \
+            --ksPass android123 --ksKeyPass android123 \
+            --allowResign -o work/signed 2>&1 | tee work/sign.log
+          ls -lh work/signed
 
-      - name: Verify APK integrity
+      - name: Rename outputs clearly
         run: |
-          unzip -t work/SubwaySurfers_MAXMOD.apk > work/zip_test.log 2>&1 && echo "ZIP OK" || echo "ZIP CORRUPT"
-          tail -20 work/zip_test.log
-          java -jar apktool.jar d -f -s -o /tmp/verify work/SubwaySurfers_MAXMOD.apk 2>&1 | tail -10 && echo "APKTOOL VERIFY OK" || echo "APKTOOL VERIFY FAILED"
+          cp work/signed/base-mod-unsigned-aligned-signed.apk work/SubwaySurfers_base_MOD.apk 2>/dev/null || \
+          cp $(ls work/signed/*.apk | grep -i base) work/SubwaySurfers_base_MOD.apk
+          cp $(ls work/signed/*.apk | grep -i arm) work/SubwaySurfers_armv7a_MOD.apk
+          ls -lh work/SubwaySurfers_base_MOD.apk work/SubwaySurfers_armv7a_MOD.apk
 
       - name: Publish
         if: always()
@@ -105,8 +103,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete subway-mod --yes --cleanup-tag 2>/dev/null || true
-          FILES="work/sign.log work/zip_test.log"
-          [ -f work/SubwaySurfers_MAXMOD.apk ] && FILES="$FILES work/SubwaySurfers_MAXMOD.apk"
+          FILES="work/sign.log"
+          [ -f work/SubwaySurfers_base_MOD.apk ] && FILES="$FILES work/SubwaySurfers_base_MOD.apk"
+          [ -f work/SubwaySurfers_armv7a_MOD.apk ] && FILES="$FILES work/SubwaySurfers_armv7a_MOD.apk"
           gh release create subway-mod $FILES \
-            --title "Subway Surfers - Max Resources Mod v2" \
-            --notes "v2: proper apktool-based lib merge (no manual zip merge). Install over a freshly uninstalled original."
+            --title "Subway Surfers - Max Resources Mod (split APKs)" \
+            --notes "Two files, both signed with the SAME certificate: SubwaySurfers_base_MOD.apk (patched to load Frida) and SubwaySurfers_armv7a_MOD.apk (carries the native libs + the mod script). Install BOTH together using the 'SAI (Split APKs Installer)' app from F-Droid or GitHub (github.com/Aefyr/SAI) - select both files at once, SAI installs them as one app. Do not install base alone, it has no native libs/CPU support without the split."

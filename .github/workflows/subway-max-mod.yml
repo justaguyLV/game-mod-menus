@@ -37,24 +37,16 @@ jobs:
           unzip -o -q work/*.apks -d work/extracted
           ls -lh work/extracted
 
-      - name: Merge arm lib into base
+      - name: Decode base.apk (full, with resources + smali)
         run: |
-          mkdir -p work/merged
-          cp work/extracted/base.apk work/merged/merged.apk
-          # Unzip both into a staging dir and rezip, to merge libs
-          mkdir -p work/stage
-          cd work/stage
-          unzip -o -q ../extracted/base.apk -d .
-          unzip -o -q ../extracted/split_config.armeabi_v7a.apk -d . -x "AndroidManifest.xml" "resources.arsc"
-          cd ../..
-          ls work/stage/lib/armeabi-v7a/ | head -20
+          java -jar apktool.jar d -f -o work/src work/extracted/base.apk 2>&1 | tail -15
 
-      - name: Decode merged APK
+      - name: Decode arm split (libs only) and copy .so into base decode
         run: |
-          cd work/stage
-          zip -r -q -X ../merged_full.apk . -x ".*"
-          cd ../..
-          java -jar apktool.jar d -f -o work/src work/merged_full.apk 2>&1 | tail -15
+          java -jar apktool.jar d -f -s -o work/src_arm work/extracted/split_config.armeabi_v7a.apk 2>&1 | tail -10
+          mkdir -p work/src/lib/armeabi-v7a
+          cp -v work/src_arm/lib/armeabi-v7a/*.so work/src/lib/armeabi-v7a/ 2>&1 | tail -30
+          ls work/src/lib/armeabi-v7a/ | wc -l
 
       - name: Get frida-gadget (armeabi-v7a)
         run: |
@@ -72,15 +64,27 @@ jobs:
 
       - name: Inject frida gadget files
         run: |
-          mkdir -p work/src/lib/armeabi-v7a
           cp work/libfrida-gadget.so work/src/lib/armeabi-v7a/libfrida-gadget.so
           cp subway-surfers/gadget-config.json work/src/lib/armeabi-v7a/libfrida-gadget.config.so
           cp subway-surfers/mod_script.js work/src/lib/armeabi-v7a/libfrida-gadget.script.so
           ls -la work/src/lib/armeabi-v7a/ | grep frida
 
+      - name: Set required split properties to false (standalone single APK)
+        run: |
+          python3 - <<'PYEOF'
+          import re
+          path = "work/src/AndroidManifest.xml"
+          s = open(path, encoding="utf-8").read()
+          s = re.sub(r'\s+android:requiredSplitTypes="[^"]*"', '', s)
+          s = re.sub(r'\s+android:splitTypes="[^"]*"', '', s)
+          s = re.sub(r'\s+android:isSplitRequired="[^"]*"', '', s)
+          open(path, "w", encoding="utf-8").write(s)
+          print("Manifest split attrs cleaned")
+          PYEOF
+
       - name: Build modded APK
         run: |
-          java -jar apktool.jar b work/src -o work/subway-modded-unsigned.apk 2>&1 | tail -20
+          java -jar apktool.jar b work/src -o work/subway-modded-unsigned.apk 2>&1 | tail -30
 
       - name: Sign
         run: |
@@ -89,14 +93,20 @@ jobs:
           cp work/signed/*.apk work/SubwaySurfers_MAXMOD.apk
           ls -lh work/SubwaySurfers_MAXMOD.apk
 
+      - name: Verify APK integrity
+        run: |
+          unzip -t work/SubwaySurfers_MAXMOD.apk > work/zip_test.log 2>&1 && echo "ZIP OK" || echo "ZIP CORRUPT"
+          tail -20 work/zip_test.log
+          java -jar apktool.jar d -f -s -o /tmp/verify work/SubwaySurfers_MAXMOD.apk 2>&1 | tail -10 && echo "APKTOOL VERIFY OK" || echo "APKTOOL VERIFY FAILED"
+
       - name: Publish
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete subway-mod --yes --cleanup-tag 2>/dev/null || true
-          FILES="work/sign.log"
+          FILES="work/sign.log work/zip_test.log"
           [ -f work/SubwaySurfers_MAXMOD.apk ] && FILES="$FILES work/SubwaySurfers_MAXMOD.apk"
           gh release create subway-mod $FILES \
-            --title "Subway Surfers - Max Resources Mod" \
-            --notes "Auto-forces Coins/Keys to huge values on launch via Frida IL2CPP hook. Install this APK over/instead of original (uninstall original first since signature differs)."
+            --title "Subway Surfers - Max Resources Mod v2" \
+            --notes "v2: proper apktool-based lib merge (no manual zip merge). Install over a freshly uninstalled original."

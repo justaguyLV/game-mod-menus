@@ -1,0 +1,43 @@
+name: Il2CppDumper Subway Surfers
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  dump:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the game's .apks
+        run: |
+          mkdir -p work
+          gh release download ss-menu --pattern '*.apks' --dir work --clobber
+          ls -la work
+          mkdir -p work/x
+          unzip -o work/*.apks base.apk split_config.armeabi_v7a.apk -d work
+      - name: Extract libil2cpp.so + global-metadata.dat
+        run: |
+          mkdir -p work/il2cpp
+          unzip -p work/split_config.armeabi_v7a.apk lib/armeabi-v7a/libil2cpp.so > work/il2cpp/libil2cpp.so
+          unzip -p work/base.apk assets/bin/Data/Managed/Metadata/global-metadata.dat > work/il2cpp/global-metadata.dat
+          ls -la work/il2cpp
+      - name: Get Il2CppDumper
+        run: |
+          curl -sL -o work/dumper.zip https://github.com/Perfare/Il2CppDumper/releases/download/v6.7.46/Il2CppDumper-net6-v6.7.46.zip
+          unzip -o -q work/dumper.zip -d work/dumper
+          ls -la work/dumper
+          dotnet --version
+      - name: Run Il2CppDumper
+        run: |
+          cd work/il2cpp
+          dotnet "$GITHUB_WORKSPACE/work/dumper/Il2CppDumper.dll" libil2cpp.so global-metadata.dat out
+          ls -la out
+      - name: Publish dump.cs and script.json
+        if: always()
+        run: |
+          gzip -kf work/il2cpp/out/dump.cs || true
+          gh release delete ss-dump --yes --cleanup-tag || true
+          gh release create ss-dump work/il2cpp/out/dump.cs.gz work/il2cpp/out/script.json work/il2cpp/out/stringliteral.json --title "Subway Surfers Il2CppDumper output" --notes "dump.cs (gzipped), script.json, stringliteral.json"

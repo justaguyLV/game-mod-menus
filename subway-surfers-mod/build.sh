@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 # Builds the Subway Surfers modded .apks. Runs inside GitHub Actions (ubuntu runner).
-# Single arch (armeabi-v7a only) and a split base+armeabi_v7a bundle, unlike Dragon Legend Z.
+# Single arch (armeabi-v7a only), split base+armeabi_v7a bundle.
+#
+# IMPORTANT: this app is heavy multidex (8 dex files) and a full apktool
+# decode+rebuild of base.apk silently corrupts/truncates one of its secondary
+# dex files (apktool's dex-recombination has known issues on large multidex
+# apps). So we do SURGICAL single-dex patching instead:
+#   - baksmali/smali only the ONE dex file that holds the injection point
+#   - splice that single dex back into the ORIGINAL base.apk unchanged
+#   - add our own menu code as a brand-new classesN.dex (no apktool rebuild)
+# Every other dex file, every resource, the manifest: byte-for-byte original.
 set -euxo pipefail
 ROOT="$PWD"
 WORK="$ROOT/work"; rm -rf "$WORK"; mkdir -p "$WORK/out"
@@ -28,9 +37,11 @@ javac --release 8 -nowarn -cp "$ANDROID_JAR" -d "$WORK/classes" $(find "$WORK/lg
 "$BT/d8" --release --min-api 21 --lib "$ANDROID_JAR" --output "$WORK/dexout" $(find "$WORK/classes" -name '*.class')
 ls -la "$WORK/dexout"
 
-echo "### 4. Tools + game .apks"
-curl -sSL -o "$WORK/apktool.jar" https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar
-curl -sSL -o "$WORK/signer.jar"  https://github.com/patrickfav/uber-apk-signer/releases/download/v1.3.0/uber-apk-signer-1.3.0.jar
+echo "### 4. Tools (apktool for the smali anchor; baksmali/smali for surgical single-dex patch) + the game .apks"
+curl -sSL -o "$WORK/apktool.jar"  https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar
+curl -sSL -o "$WORK/signer.jar"   https://github.com/patrickfav/uber-apk-signer/releases/download/v1.3.0/uber-apk-signer-1.3.0.jar
+curl -sSL -o "$WORK/baksmali.jar" https://github.com/baksmali/smali/releases/download/3.0.10/baksmali-3.0.10-fat-release.jar
+curl -sSL -o "$WORK/smali.jar"    https://github.com/baksmali/smali/releases/download/3.0.10/smali-3.0.10-fat-release.jar
 TAG="$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '[.[] | select(any(.assets[]; .name | endswith(".apks")) and (.tag_name | startswith("ss-")))][0].tag_name')"
 echo "game release tag: $TAG"
 ASSET="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[] | select(.name | endswith(".apks")) | .name')"
@@ -40,39 +51,69 @@ mkdir -p "$WORK/splits"
 unzip -o "$WORK/game.apks" -d "$WORK/splits"
 ls -la "$WORK/splits"
 
-echo "### 5. Decode base.apk, patch launcher activity, rebuild"
-java -jar "$WORK/apktool.jar" d -f -o "$WORK/dec" "$WORK/splits/base.apk"
-APP_SMALI="$(find "$WORK/dec" -path '*com/unity3d/player/UnityPlayerActivity.smali' | head -1)"
-test -n "$APP_SMALI"
-python3 - "$APP_SMALI" <<'PY'
+echo "### 5. Find the one dex that defines UnityPlayerActivity (raw byte search, not apktool's folder numbering)"
+mkdir -p "$WORK/origdex"
+python3 - "$WORK/splits/base.apk" "$WORK/origdex" <<'PY'
+import sys, zipfile
+src, outdir = sys.argv[1], sys.argv[2]
+z = zipfile.ZipFile(src)
+for n in z.namelist():
+    if n.startswith('classes') and n.endswith('.dex'):
+        open(f"{outdir}/{n}", 'wb').write(z.read(n))
+PY
+TARGET_DEX=""
+for f in "$WORK"/origdex/classes*.dex; do
+  n=$(basename "$f")
+  mkdir -p "$WORK/baksmali_try/$n"
+  if java -jar "$WORK/baksmali.jar" d "$f" -o "$WORK/baksmali_try/$n" >/dev/null 2>&1; then
+    hit=$(find "$WORK/baksmali_try/$n" -iname 'UnityPlayerActivity.smali' | head -1)
+    if [ -n "$hit" ] && grep -q 'invoke-super {p0, p1}, Landroid/app/Activity;->onCreate(Landroid/os/Bundle;)V' "$hit"; then
+      TARGET_DEX="$n"
+      TARGET_SMALI_DIR="$WORK/baksmali_try/$n"
+      TARGET_SMALI_FILE="$hit"
+      break
+    fi
+  fi
+  rm -rf "$WORK/baksmali_try/$n"
+done
+test -n "$TARGET_DEX"
+echo "injection target: $TARGET_DEX ($TARGET_SMALI_FILE)"
+
+echo "### 6. Patch just that one smali file, reassemble just that one dex"
+python3 - "$TARGET_SMALI_FILE" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read()
 key = 'invoke-super {p0, p1}, Landroid/app/Activity;->onCreate(Landroid/os/Bundle;)V'
-assert s.count(key) == 1, "onCreate anchor not found"
+assert s.count(key) == 1, "onCreate anchor not found or not unique"
 s = s.replace(key, key + '\n\n    invoke-static {p0}, Lcom/android/support/Main;->StartWithoutPermission(Landroid/content/Context;)V')
 open(p, 'w').write(s); print("smali patched")
 PY
-java -jar "$WORK/apktool.jar" b -o "$WORK/rebuilt_base.apk" "$WORK/dec"
+java -jar "$WORK/smali.jar" a "$TARGET_SMALI_DIR" -o "$WORK/origdex/$TARGET_DEX" --api 29
 
-echo "### 6. Add menu dex to base.apk (as the NEXT free classesN.dex slot -- this app is already multidex), native lib to the armeabi-v7a split"
-STAGE="$WORK/stage"; mkdir -p "$STAGE"
-HIGHEST=$(unzip -l "$WORK/rebuilt_base.apk" | grep -oE 'classes[0-9]*\.dex' | grep -oE '[0-9]+' | sort -n | tail -1)
+echo "### 7. Assemble base.apk: original untouched zip, only $TARGET_DEX replaced, plus our new classesN.dex for the menu"
+mkdir -p "$WORK/stage"
+HIGHEST=$(ls "$WORK"/origdex/classes*.dex | grep -oE 'classes[0-9]*\.dex' | grep -oE '[0-9]+' | sort -n | tail -1)
 HIGHEST=${HIGHEST:-1}
 NEXT=$((HIGHEST + 1))
-echo "existing dex files go up to classes${HIGHEST}.dex -> using classes${NEXT}.dex for the menu"
-cp "$WORK/dexout/classes.dex" "$STAGE/classes${NEXT}.dex"
-( cd "$STAGE" && zip -q "$WORK/rebuilt_base.apk" "classes${NEXT}.dex" )
+echo "original dex files go up to classes${HIGHEST}.dex -> menu becomes classes${NEXT}.dex"
+cp "$WORK/dexout/classes.dex" "$WORK/stage/classes${NEXT}.dex"
 
+cp "$WORK/splits/base.apk" "$WORK/rebuilt_base.apk"
+# zip -j would drop paths; we want these at the apk root, which they already are
+( cd "$WORK/origdex" && zip -q "$WORK/rebuilt_base.apk" "$TARGET_DEX" )     # replaces the existing entry
+( cd "$WORK/stage"   && zip -q "$WORK/rebuilt_base.apk" "classes${NEXT}.dex" )  # brand new entry
+
+echo "### 8. Native lib into the armeabi-v7a split (original split, untouched otherwise)"
 mkdir -p "$WORK/split_stage/lib/armeabi-v7a"
 cp "$WORK/libs/armeabi-v7a/libMyLibName.so" "$WORK/split_stage/lib/armeabi-v7a/"
 cp "$WORK/splits/split_config.armeabi_v7a.apk" "$WORK/rebuilt_split.apk"
 ( cd "$WORK/split_stage" && zip -q "$WORK/rebuilt_split.apk" lib/armeabi-v7a/libMyLibName.so )
 
-echo "### 7. Sign both with the same key"
+echo "### 9. Sign both with the same key"
 java -jar "$WORK/signer.jar" -a "$WORK/rebuilt_base.apk" "$WORK/rebuilt_split.apk" --out "$WORK/signed" --allowResign
 ls -la "$WORK/signed"
 
-echo "### 8. Bundle into one .apks"
+echo "### 10. Bundle into one .apks"
 mkdir -p "$WORK/final"
 cp "$WORK/signed"/*rebuilt_base*.apk "$WORK/final/base.apk"
 cp "$WORK/signed"/*rebuilt_split*.apk "$WORK/final/split_config.armeabi_v7a.apk"

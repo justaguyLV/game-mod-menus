@@ -7,14 +7,14 @@ jobs:
   mirror:
     runs-on: ubuntu-24.04
     steps:
-      - name: Download arabic-tagged release asset, re-upload under ascii tag
+      - name: Get asset download URL via release ID (avoids arabic tag CLI issues)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p dl
-          gh release download "لويغتتبايعب" --pattern "*.apks" -D dl
-          ls -lh dl
-          mv dl/*.apks original.apks
+          URL=$(gh api repos/justaguyLV/game-mod-menus/releases/473984002 --jq '.assets[] | select(.name | endswith(".apks")) | .url')
+          echo "Asset API URL: $URL"
+          curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" "$URL" -o original.apks
           ls -lh original.apks
+          file original.apks
           gh release delete subway-original --yes --cleanup-tag 2>/dev/null || true
           gh release create subway-original original.apks --title "Subway Original (ascii tag)" --notes "mirror for testing"

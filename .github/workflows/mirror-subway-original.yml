@@ -7,15 +7,38 @@ jobs:
   mirror:
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
       - name: Download by known numeric asset id, re-upload under ascii tag
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set +e
-          curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
-            "https://api.github.com/repos/justaguyLV/game-mod-menus/releases/assets/851186070" \
-            -o original.apks
-          ls -lh original.apks
-          file original.apks
-          gh release delete subway-original --yes --cleanup-tag
-          gh release create subway-original original.apks --title "Subway Original (ascii tag)" --notes "mirror for testing"
+          {
+            curl -sL -w "HTTPSTATUS:%{http_code}\n" -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+              "https://api.github.com/repos/justaguyLV/game-mod-menus/releases/assets/851186070" \
+              -o original.apks
+            echo "curl exit: $?"
+            ls -lh original.apks
+            file original.apks
+            head -c 200 original.apks
+            echo ""
+            gh release delete subway-original --yes --cleanup-tag
+            echo "delete exit: $?"
+            gh release create subway-original original.apks --title "Subway Original (ascii tag)" --notes "mirror for testing"
+            echo "create exit: $?"
+          } > /tmp/mirror_debug.log 2>&1
+          cat /tmp/mirror_debug.log
+
+      - name: Commit debug log
+        if: always()
+        run: |
+          mkdir -p debug
+          cp /tmp/mirror_debug.log debug/mirror_debug.log 2>/dev/null || echo "no log" > debug/mirror_debug.log
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add debug/mirror_debug.log
+          git commit -m "mirror debug log"
+          git push

@@ -54,10 +54,14 @@ open(p, 'w').write(s); print("smali patched")
 PY
 java -jar "$WORK/apktool.jar" b -o "$WORK/rebuilt_base.apk" "$WORK/dec"
 
-echo "### 6. Add menu dex to base.apk, native lib to the armeabi-v7a split"
+echo "### 6. Add menu dex to base.apk (as the NEXT free classesN.dex slot -- this app is already multidex), native lib to the armeabi-v7a split"
 STAGE="$WORK/stage"; mkdir -p "$STAGE"
-cp "$WORK/dexout/classes.dex" "$STAGE/classes2.dex"
-( cd "$STAGE" && zip -q "$WORK/rebuilt_base.apk" classes2.dex )
+HIGHEST=$(unzip -l "$WORK/rebuilt_base.apk" | grep -oE 'classes[0-9]*\.dex' | grep -oE '[0-9]+' | sort -n | tail -1)
+HIGHEST=${HIGHEST:-1}
+NEXT=$((HIGHEST + 1))
+echo "existing dex files go up to classes${HIGHEST}.dex -> using classes${NEXT}.dex for the menu"
+cp "$WORK/dexout/classes.dex" "$STAGE/classes${NEXT}.dex"
+( cd "$STAGE" && zip -q "$WORK/rebuilt_base.apk" "classes${NEXT}.dex" )
 
 mkdir -p "$WORK/split_stage/lib/armeabi-v7a"
 cp "$WORK/libs/armeabi-v7a/libMyLibName.so" "$WORK/split_stage/lib/armeabi-v7a/"

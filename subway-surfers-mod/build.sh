@@ -42,9 +42,14 @@ curl -sSL -o "$WORK/apktool.jar"  https://github.com/iBotPeaches/Apktool/release
 curl -sSL -o "$WORK/signer.jar"   https://github.com/patrickfav/uber-apk-signer/releases/download/v1.3.0/uber-apk-signer-1.3.0.jar
 curl -sSL -o "$WORK/baksmali.jar" https://github.com/baksmali/smali/releases/download/3.0.10/baksmali-3.0.10-fat-release.jar
 curl -sSL -o "$WORK/smali.jar"    https://github.com/baksmali/smali/releases/download/3.0.10/smali-3.0.10-fat-release.jar
-TAG="$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '[.[] | select(any(.assets[]; .name | endswith(".apks")) and (.tag_name | startswith("ss-")))][0].tag_name')"
-echo "game release tag: $TAG"
+# IMPORTANT: hardcoded to the known-pristine source release. Do NOT
+# auto-detect by a tag/name pattern: this script's own OUTPUT releases
+# (ss-native-mod, etc.) also match loose patterns like "ss-*" and would
+# get fed back in as if they were the original game, compounding damage
+# on every rebuild.
+TAG="subway-original"
 ASSET="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[] | select(.name | endswith(".apks")) | .name')"
+echo "game release tag: $TAG, asset: $ASSET"
 gh release download "$TAG" -p "$ASSET" -D "$WORK" -R "$GITHUB_REPOSITORY"
 mv "$WORK/$ASSET" "$WORK/game.apks"
 mkdir -p "$WORK/splits"

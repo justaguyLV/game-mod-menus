@@ -1,0 +1,56 @@
+name: Il2CppDumper Node Video
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  dump:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the app apk
+        run: |
+          mkdir -p work
+          gh release download Game4 --pattern '*.apk' --dir work
+          ls -la work
+      - name: Extract libil2cpp.so + global-metadata.dat (arm64-v8a)
+        run: |
+          mkdir -p work/il2cpp
+          APK=$(ls work/*.apk | head -1)
+          unzip -p "$APK" lib/arm64-v8a/libil2cpp.so > work/il2cpp/libil2cpp.so
+          unzip -p "$APK" assets/bin/Data/Managed/Metadata/global-metadata.dat > work/il2cpp/global-metadata.dat
+          ls -la work/il2cpp
+      - name: Get Il2CppDumper
+        run: |
+          curl -sL -o work/dumper.zip https://github.com/Perfare/Il2CppDumper/releases/download/v6.7.46/Il2CppDumper-net6-v6.7.46.zip
+          unzip -o -q work/dumper.zip -d work/dumper
+          python3 -c "
+          import json
+          p = 'work/dumper/config.json'
+          c = json.load(open(p))
+          c['RequireAnyKey'] = False
+          json.dump(c, open(p, 'w'), indent=2)
+          "
+      - name: Run Il2CppDumper
+        run: |
+          set +e
+          cd work/il2cpp
+          mkdir -p "$PWD/out"
+          export DOTNET_ROLL_FORWARD=LatestMajor
+          echo "" | timeout 90 dotnet "$GITHUB_WORKSPACE/work/dumper/Il2CppDumper.dll" "$PWD/libil2cpp.so" "$PWD/global-metadata.dat" "$PWD/out" < /dev/null > ../dumper.log 2>&1
+          echo "exit code: $?" >> ../dumper.log
+          ls -la out >> ../dumper.log 2>&1
+          cat ../dumper.log
+      - name: Publish
+        if: always()
+        run: |
+          cd work/il2cpp
+          tar -czf ../out.tar.gz out 2>/dev/null || true
+          cd ../..
+          gh release delete nv-dump --yes --cleanup-tag || true
+          FILES="work/dumper.log"
+          [ -f work/out.tar.gz ] && FILES="$FILES work/out.tar.gz"
+          gh release create nv-dump $FILES --title "Node Video Il2CppDumper output" --notes "dump.cs etc"

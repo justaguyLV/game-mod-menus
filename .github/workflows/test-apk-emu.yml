@@ -7,74 +7,82 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /usr/share/swift /usr/local/julia* /opt/hostedtoolcache/CodeQL /usr/local/share/powershell /opt/microsoft || true
+          df -h /
+
+      - name: Install Android x86_64 image + create AVD
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SM" --sdk_root="$SDK" --licenses > /dev/null 2>&1 || true
+          yes | "$SM" --sdk_root="$SDK" --install "emulator" "platform-tools" "system-images;android-30;google_apis_playstore;x86_64" > /dev/null 2>&1
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "no" | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n test -k "system-images;android-30;google_apis_playstore;x86_64" -d pixel_2 --force
+          CFG="$ANDROID_AVD_HOME/test.avd/config.ini"
+          sed -i '/^hw.ramSize/d;/^hw.gpu/d;/^disk.dataPartition/d' "$CFG"
+          printf 'hw.ramSize=4096\nhw.gpu.enabled=yes\nhw.gpu.mode=swiftshader_indirect\ndisk.dataPartition.size=8G\n' >> "$CFG"
+          echo "SDK=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+
+      - name: Start emulator
+        run: |
+          nohup "$SDK/emulator/emulator" -avd test -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 4096 -cores 4 -no-metrics > emu.log 2>&1 &
+          export PATH="$SDK/platform-tools:$PATH"
+          echo "PATH=$SDK/platform-tools:$PATH" >> "$GITHUB_ENV"
+          sleep 15
+          timeout 240 adb wait-for-device
+          for i in $(seq 1 90); do
+            [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
+            sleep 3
+          done
+          adb shell getprop ro.product.cpu.abilist
+          echo "booted"
 
       - name: Download Pro unlock APK
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download am-pro-unlock --pattern "AfterMotion-ProUnlock.apk" -D .
+          gh release download am-pro-unlock --pattern "AfterMotion-ProUnlock.apk" -D . --clobber
           ls -lh AfterMotion-ProUnlock.apk
           unzip -l AfterMotion-ProUnlock.apk | grep -E "classes[0-9]*\.dex|lib/" | head -30
 
-      - name: Run emulator + logcat
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 28
-          arch: x86
-          target: default
-          profile: Nexus 6
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -memory 3072
-          disable-animations: true
-          script: |
-            set +e
-            adb wait-for-device
-            adb devices
-            echo "=== Installing APK ==="
-            adb install -r AfterMotion-ProUnlock.apk > /tmp/install.log 2>&1
-            echo "Install exit: $?"
-            cat /tmp/install.log
-            echo "=== pm list packages ==="
-            adb shell pm list packages | grep alightcreative
-            echo "pm list exit: $?"
-            adb logcat -c
-            echo "=== Launching ==="
-            adb shell am start -n com.alightcreative.motion/com.alightcreative.app.motion.activities.SplashActivity > /tmp/launch.log 2>&1
-            echo "Launch exit: $?"
-            cat /tmp/launch.log
-            sleep 15
-            echo "=== FULL CRASH LOG ==="
-            {
-              cat /tmp/install.log
-              echo "---launch---"
-              cat /tmp/launch.log
-              echo "---logcat AndroidRuntime/art/DEBUG/libc/PackageManager/installd---"
-              adb logcat -d -s AndroidRuntime:E art:E DEBUG:I libc:F PackageManager:* installd:*
-              echo "---logcat grep keywords---"
-              adb logcat -d | grep -iE "alightcreative|pairip|strxid|satriyaid|dcc|fatal|crash|dlopen|soinfo|INSTALL_FAILED|signature|verify|parse"
-            } > /tmp/full_logcat.txt 2>&1
-            cat /tmp/full_logcat.txt
-            cp /tmp/full_logcat.txt ./logcat.txt
-            exit 0
-
-      - name: Upload logcat artifact
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: logcat-output
-          path: /tmp/full_logcat.txt
-
-      - name: Save to release
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Install via push+pm, launch, capture logcat
         run: |
-          [ -f logcat.txt ] || echo "emulator did not produce logcat" > logcat.txt
-          gh release upload am-pro-unlock logcat.txt --clobber
+          adb logcat -c
+          adb push AfterMotion-ProUnlock.apk /data/local/tmp/test.apk
+          echo "=== pm install ==="
+          adb shell pm install -r /data/local/tmp/test.apk 2>&1 | tee install.log
+          sleep 3
+          echo "=== pm list packages ==="
+          adb shell pm list packages | grep alightcreative || echo "NOT INSTALLED per pm list"
+          echo "=== launching ==="
+          adb shell am start -n com.alightcreative.motion/com.alightcreative.app.motion.activities.SplashActivity 2>&1 | tee launch.log
+          sleep 30
+          echo "=== logcat ==="
+          adb logcat -d > full_logcat.txt 2>&1
+          echo "--- install.log ---"
+          cat install.log
+          echo "--- launch.log ---"
+          cat launch.log
+          echo "--- key logcat lines ---"
+          grep -E "FATAL|AndroidRuntime|signal |dlopen|JNI|pairip|satriyaid|libx\b|INSTALL_FAILED|PackageManager|installd|parse|signature" full_logcat.txt | head -150
+          echo "--- stack trace ---"
+          grep -A 60 "FATAL EXCEPTION" full_logcat.txt | head -150
+
+      - name: Save results to release
+        if: always()
+        run: |
+          touch full_logcat.txt install.log launch.log
+          gh release upload am-pro-unlock full_logcat.txt install.log launch.log --clobber

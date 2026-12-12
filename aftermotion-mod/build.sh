@@ -69,9 +69,10 @@ ls -la "$WORK/signed"
 
 echo "### 7. Pack into a single .apks for one-file download (install with SAI / adb install-multiple)"
 cd "$WORK/signed"
-BASE=$(ls | grep -i '^base')
-ARM64=$(ls | grep -i 'arm64')
-ARMV7=$(ls | grep -i 'armeabi_v7a')
+BASE=$(ls -- *.apk | grep -i '^base')
+ARM64=$(ls -- *.apk | grep -i 'arm64')
+ARMV7=$(ls -- *.apk | grep -i 'armeabi_v7a')
+echo "BASE=$BASE ARM64=$ARM64 ARMV7=$ARMV7"
 zip -q -j "$WORK/out/AfterMotion-ProUnlock.apks" "$BASE" "$ARM64" "$ARMV7"
 cd "$ROOT"
 unzip -l "$WORK/out/AfterMotion-ProUnlock.apks"

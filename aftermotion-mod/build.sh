@@ -4,8 +4,9 @@
 #   classes6.dex: xi.d.Hf9() forces isFreeUser() result to false (Pro).
 #   classes8.dex: PairIP's LicenseClient.checkLicense() neutralized
 #                 (needed because we resign with a different key).
-# Both arm64-v8a and armeabi-v7a splits ship from the same base.apk, so
-# one dex patch covers both architectures.
+# Both arm64-v8a and armeabi-v7a native libs are merged into ONE universal
+# APK (no .apks bundle, no split installer needed -- installs like any
+# normal APK and works on both 32-bit and 64-bit devices).
 set -euxo pipefail
 ROOT="$PWD"
 WORK="$ROOT/work"; rm -rf "$WORK"; mkdir -p "$WORK/out"
@@ -46,17 +47,17 @@ cp "$WORK/new6.dex" "$WORK/stage/classes6.dex"
 cp "$WORK/new8.dex" "$WORK/stage/classes8.dex"
 ( cd "$WORK/stage" && zip -q "$WORK/rebuilt_base.apk" classes6.dex classes8.dex )
 
-echo "### 5. Sign base + both native splits with the same key"
-java -jar "$WORK/signer.jar" -a "$WORK/rebuilt_base.apk" \
-  "$WORK/splits/split_config.arm64_v8a.apk" \
-  "$WORK/splits/split_config.armeabi_v7a.apk" \
-  --out "$WORK/signed" --allowResign
+echo "### 5. Merge both splits' native libs (lib/arm64-v8a + lib/armeabi-v7a) into the base APK -- one universal APK, no split installer needed"
+mkdir -p "$WORK/libstage/lib"
+( cd "$WORK/libstage" && unzip -o "$WORK/splits/split_config.arm64_v8a.apk"   "lib/*" -d . )
+( cd "$WORK/libstage" && unzip -o "$WORK/splits/split_config.armeabi_v7a.apk" "lib/*" -d . )
+ls -la "$WORK/libstage/lib"
+( cd "$WORK/libstage" && zip -qr "$WORK/rebuilt_base.apk" lib )
+
+echo "### 6. Sign the single merged APK"
+java -jar "$WORK/signer.jar" -a "$WORK/rebuilt_base.apk" --out "$WORK/signed" --allowResign
 ls -la "$WORK/signed"
 
-echo "### 6. Bundle into one .apks (install with a split-APK installer, e.g. SAI)"
-mkdir -p "$WORK/final"
-cp "$WORK/signed"/*rebuilt_base*.apk "$WORK/final/base.apk"
-cp "$WORK/signed"/*arm64_v8a*.apk    "$WORK/final/split_config.arm64_v8a.apk"
-cp "$WORK/signed"/*armeabi_v7a*.apk  "$WORK/final/split_config.armeabi_v7a.apk"
-( cd "$WORK/final" && zip -q -0 "$WORK/out/AfterMotion-ProUnlock.apks" base.apk split_config.arm64_v8a.apk split_config.armeabi_v7a.apk )
+echo "### 7. Final universal APK"
+cp "$WORK/signed"/*rebuilt_base*.apk "$WORK/out/AfterMotion-ProUnlock.apk"
 ls -la "$WORK/out"

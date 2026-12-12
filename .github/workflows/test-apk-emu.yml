@@ -16,12 +16,13 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Download cracked APK
+      - name: Download Pro unlock APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download am-cracked --pattern "AfterMotion_FINAL.apk" -D .
-          ls -lh AfterMotion_FINAL.apk
+          gh release download am-pro-unlock --pattern "AfterMotion-ProUnlock.apk" -D .
+          ls -lh AfterMotion-ProUnlock.apk
+          unzip -l AfterMotion-ProUnlock.apk | grep -E "classes[0-9]*\.dex|lib/" | head -30
 
       - name: Run emulator + logcat
         uses: reactivecircus/android-emulator-runner@v2
@@ -36,15 +37,17 @@ jobs:
             adb wait-for-device
             adb devices
             echo "Installing APK..."
-            adb install -r AfterMotion_FINAL.apk
+            adb install -r AfterMotion-ProUnlock.apk
             echo "Install exit: $?"
+            adb shell pm list packages | grep alightcreative || echo "NOT INSTALLED per pm list"
             adb logcat -c
             echo "Launching..."
             adb shell am start -n com.alightcreative.motion/com.alightcreative.app.motion.activities.SplashActivity
+            echo "Launch exit: $?"
             sleep 15
             echo "=== FULL CRASH LOG ==="
-            adb logcat -d -s AndroidRuntime:E art:E DEBUG:I libc:F >> /tmp/full_logcat.txt
-            adb logcat -d | grep -i "alightcreative\|pairip\|strxid\|satriyaid\|dcc\|fatal\|CRASH\|dlopen\|soinfo" >> /tmp/full_logcat.txt
+            adb logcat -d -s AndroidRuntime:E art:E DEBUG:I libc:F PackageManager:* installd:* >> /tmp/full_logcat.txt
+            adb logcat -d | grep -iE "alightcreative|pairip|strxid|satriyaid|dcc|fatal|crash|dlopen|soinfo|INSTALL_FAILED|signature|verify" >> /tmp/full_logcat.txt
             cat /tmp/full_logcat.txt
             cp /tmp/full_logcat.txt ./logcat.txt
 
@@ -61,4 +64,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           [ -f logcat.txt ] || echo "emulator did not produce logcat" > logcat.txt
-          gh release upload am-cracked logcat.txt --clobber
+          gh release upload am-pro-unlock logcat.txt --clobber

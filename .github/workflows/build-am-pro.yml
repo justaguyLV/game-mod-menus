@@ -9,7 +9,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: Build modded .apks (safe: no apktool, no lib merging)
+      - name: "Build modded .apks (safe - no apktool, no lib merging)"
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -52,7 +52,7 @@ mkdir -p "$WORK/libstage/lib"
 ( cd "$WORK/libstage" && unzip -o "$WORK/splits/split_config.arm64_v8a.apk"   "lib/*" -d . )
 ( cd "$WORK/libstage" && unzip -o "$WORK/splits/split_config.armeabi_v7a.apk" "lib/*" -d . )
 ls -la "$WORK/libstage/lib"
-( cd "$WORK/libstage" && zip -qr "$WORK/rebuilt_base.apk" lib )
+( cd "$WORK/libstage" && zip -qr0 "$WORK/rebuilt_base.apk" lib )  # -0 = STORE, uncompressed: originals are STORED for extractNativeLibs=false mmap loading; re-deflating breaks install (res=-2)
 
 echo "### 6. Sign the single merged APK"
 java -jar "$WORK/signer.jar" -a "$WORK/rebuilt_base.apk" --out "$WORK/signed" --allowResign

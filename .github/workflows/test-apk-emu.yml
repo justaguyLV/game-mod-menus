@@ -68,7 +68,7 @@ jobs:
           echo "=== pm list packages ==="
           adb shell pm list packages | grep alightcreative || echo "NOT INSTALLED per pm list"
           echo "=== launching ==="
-          adb shell am start -n com.alightcreative.motion/com.alightcreative.app.motion.activities.SplashActivity 2>&1 | tee launch.log
+          adb shell am start -n com.alightcreative.motion/com.alightcreative.app.motion.activities.main.MainActivity 2>&1 | tee launch.log
           sleep 30
           echo "=== logcat ==="
           adb logcat -d > full_logcat.txt 2>&1

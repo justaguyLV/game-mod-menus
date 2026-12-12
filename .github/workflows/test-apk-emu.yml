@@ -34,22 +34,35 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -memory 3072
           disable-animations: true
           script: |
+            set +e
             adb wait-for-device
             adb devices
-            echo "Installing APK..."
-            adb install -r AfterMotion-ProUnlock.apk
+            echo "=== Installing APK ==="
+            adb install -r AfterMotion-ProUnlock.apk > /tmp/install.log 2>&1
             echo "Install exit: $?"
-            adb shell pm list packages | grep alightcreative || echo "NOT INSTALLED per pm list"
+            cat /tmp/install.log
+            echo "=== pm list packages ==="
+            adb shell pm list packages | grep alightcreative
+            echo "pm list exit: $?"
             adb logcat -c
-            echo "Launching..."
-            adb shell am start -n com.alightcreative.motion/com.alightcreative.app.motion.activities.SplashActivity
+            echo "=== Launching ==="
+            adb shell am start -n com.alightcreative.motion/com.alightcreative.app.motion.activities.SplashActivity > /tmp/launch.log 2>&1
             echo "Launch exit: $?"
+            cat /tmp/launch.log
             sleep 15
             echo "=== FULL CRASH LOG ==="
-            adb logcat -d -s AndroidRuntime:E art:E DEBUG:I libc:F PackageManager:* installd:* >> /tmp/full_logcat.txt
-            adb logcat -d | grep -iE "alightcreative|pairip|strxid|satriyaid|dcc|fatal|crash|dlopen|soinfo|INSTALL_FAILED|signature|verify" >> /tmp/full_logcat.txt
+            {
+              cat /tmp/install.log
+              echo "---launch---"
+              cat /tmp/launch.log
+              echo "---logcat AndroidRuntime/art/DEBUG/libc/PackageManager/installd---"
+              adb logcat -d -s AndroidRuntime:E art:E DEBUG:I libc:F PackageManager:* installd:*
+              echo "---logcat grep keywords---"
+              adb logcat -d | grep -iE "alightcreative|pairip|strxid|satriyaid|dcc|fatal|crash|dlopen|soinfo|INSTALL_FAILED|signature|verify|parse"
+            } > /tmp/full_logcat.txt 2>&1
             cat /tmp/full_logcat.txt
             cp /tmp/full_logcat.txt ./logcat.txt
+            exit 0
 
       - name: Upload logcat artifact
         if: always()

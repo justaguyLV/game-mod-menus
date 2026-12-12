@@ -9,7 +9,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: Build modded .apks
+      - name: Build modded .apk
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -28,6 +28,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete am-pro-unlock --yes --cleanup-tag || true
-          gh release create am-pro-unlock work/out/AfterMotion-ProUnlock.apks \
+          gh release create am-pro-unlock work/out/AfterMotion-ProUnlock.apk \
             --title "After Motion Z+ Pro unlock" \
-            --notes "Dex-level patch forcing isFreeUser()=false app-wide. Both arm64-v8a and armeabi-v7a in one .apks. Install with a split-APK installer (e.g. SAI)."
+            --notes "Dex-level patch forcing isFreeUser()=false app-wide. Single universal APK (arm64-v8a + armeabi-v7a merged) -- install directly, no split installer needed. Uninstall any existing After Motion first (different signing key)."

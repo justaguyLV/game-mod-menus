@@ -1,0 +1,33 @@
+name: Build Motion Ninja Pro unlock (single-dex patch)
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: "Build modded .apks (safe - single dex touch only)"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          bash motionninja-mod/build.sh 2>&1 | tee build-mn-pro.log
+      - name: Publish build log
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete build-mn-pro-log --yes --cleanup-tag || true
+          gh release create build-mn-pro-log build-mn-pro.log --title "Motion Ninja Pro unlock build log"
+      - name: Publish the mod
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete mn-pro-unlock --yes --cleanup-tag || true
+          gh release create mn-pro-unlock work/out/MotionNinja-ProUnlock.apks \
+            --title "Motion Ninja Pro unlock" \
+            --notes "Patched the 13 isPro() gates (filters, FX, stickers, transitions, animations, typefaces, shapes, 3D models, AI effects) in classes3.dex to always return false. No apktool, no full rebuild, no other dex/resource touched -- splits ship byte-identical to the original, all signed with the same key. Install with a split installer (SAI) or adb install-multiple. Uninstall any existing Motion Ninja first (different signing key)."

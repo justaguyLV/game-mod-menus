@@ -42,7 +42,7 @@ mkdir -p "$WORK/splits"
 unzip -o "$WORK/app.apks" -d "$WORK/splits"
 ls -la "$WORK/splits"
 
-echo "### 5. Decode base.apk, patch launcher activity, rebuild (single dex, no corruption risk here)"
+echo "### 5. Decode base.apk, patch launcher activity + neutralize PairIP checkLicense (paywall screen), rebuild"
 java -jar "$WORK/apktool.jar" d -f -o "$WORK/dec" "$WORK/splits/base.apk"
 APP_SMALI="$WORK/dec/smali/com/unity3d/player/UnityPlayerActivity.smali"
 test -f "$APP_SMALI"
@@ -54,6 +54,7 @@ assert s.count(key) == 1, "onCreate anchor not found"
 s = s.replace(key, key + '\n\n    invoke-static {p0}, Lcom/android/support/Main;->StartWithoutPermission(Landroid/content/Context;)V')
 open(p, 'w').write(s); print("smali patched")
 PY
+python3 "$ROOT/nodevideo-mod/patch_pairip.py" "$WORK/dec/smali"
 java -jar "$WORK/apktool.jar" b -o "$WORK/signme_base.apk" "$WORK/dec"
 
 echo "### 6. Add menu dex to base.apk (only one existing classes.dex, classes2 is free)"

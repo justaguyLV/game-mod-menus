@@ -14,14 +14,15 @@ jobs:
       - name: Get the app apk
         run: |
           mkdir -p work
-          gh release download Game4 --pattern '*.apk' --dir work
+          gh release download GAME10 --pattern '*.apks' --dir work
           ls -la work
       - name: Extract libil2cpp.so + global-metadata.dat (arm64-v8a)
         run: |
           mkdir -p work/il2cpp
-          APK=$(ls work/*.apk | head -1)
-          unzip -p "$APK" lib/arm64-v8a/libil2cpp.so > work/il2cpp/libil2cpp.so
-          unzip -p "$APK" assets/bin/Data/Managed/Metadata/global-metadata.dat > work/il2cpp/global-metadata.dat
+          APK=$(ls work/*.apks | head -1)
+          mkdir -p work/split && unzip -o -q "$APK" -d work/split
+          unzip -p work/split/split_config.arm64_v8a.apk lib/arm64-v8a/libil2cpp.so > work/il2cpp/libil2cpp.so
+          unzip -p work/split/base.apk assets/bin/Data/Managed/Metadata/global-metadata.dat > work/il2cpp/global-metadata.dat
           ls -la work/il2cpp
       - name: Get Il2CppDumper
         run: |

@@ -5,6 +5,7 @@ contacts com.android.vending's licensing service, so it never shows the
 "Get this app from Play" paywall screen (PAYLOAD_PAYWALL / PAYWALL_INTENT).
 Same technique used for After Motion / Zombie Tsunami: make the method
 void-return immediately, right after any required annotation block.
+Handles both baksmali's raw ".registers N" and apktool's ".locals N" output.
 """
 import re
 import sys
@@ -14,7 +15,7 @@ s = open(path, encoding="utf-8").read()
 
 m = re.search(
     r'(\.method public static checkLicense\(Landroid/content/Context;\)V\n'
-    r'    \.registers \d+\n'
+    r'    \.(?:registers|locals) \d+\n'
     r'(?:.*?\.end annotation\n)?)',
     s,
     re.DOTALL,

@@ -32,4 +32,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete nv-pro-mod --yes --cleanup-tag || true
-          gh release create nv-pro-mod work/out/NodeVideo-Mod.apk --title "Node Video Pro unlock mod" --notes "In-app toggle to unlock Pro features (watermark removal, premium filters)."
+          gh release create nv-pro-mod work/out/NodeVideo-Mod.apks --title "Node Video Pro unlock mod" --notes "In-app toggle to unlock Pro features (watermark removal, premium filters)."

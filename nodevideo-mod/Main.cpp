@@ -1,5 +1,5 @@
 // Node Video (com.shallwaystudio.nodevideo) - mod menu logic. arm64-v8a only.
-// Offset from Il2CppDumper: IAPManager.IsPro() @ RVA 0xD657EC.
+// Offset from Il2CppDumper: IAPManager.IsPro() @ RVA 0x26CF9F4.
 // Hooking this one function unconditionally unlocks Pro features app-wide
 // (watermark removal, premium filters/effects), since every per-feature
 // IsPro() check elsewhere just tags metadata -- the actual paywall gate is
@@ -64,7 +64,7 @@ void hack_thread() {
     }
     sleep(3);
 
-    HOOK(targetLibName, "0xD657EC", new_IsPro, old_IsPro);
+    HOOK(targetLibName, "0x26CF9F4", new_IsPro, old_IsPro);
 
     LOGI(OBFUSCATE("Done"));
 }

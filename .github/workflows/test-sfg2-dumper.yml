@@ -1,0 +1,85 @@
+name: Test SFG2 dumper on emulator
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /usr/share/swift /usr/local/julia* /opt/hostedtoolcache/CodeQL /usr/local/share/powershell /opt/microsoft || true
+
+      - name: Install Android x86_64 image + create AVD
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SM" --sdk_root="$SDK" --licenses > /dev/null 2>&1 || true
+          yes | "$SM" --sdk_root="$SDK" --install "emulator" "platform-tools" "system-images;android-30;google_apis_playstore;x86_64" > /dev/null 2>&1
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "no" | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n test -k "system-images;android-30;google_apis_playstore;x86_64" -d pixel_2 --force
+          CFG="$ANDROID_AVD_HOME/test.avd/config.ini"
+          sed -i '/^hw.ramSize/d;/^hw.gpu/d;/^disk.dataPartition/d' "$CFG"
+          printf 'hw.ramSize=4096\nhw.gpu.enabled=yes\nhw.gpu.mode=swiftshader_indirect\ndisk.dataPartition.size=8G\n' >> "$CFG"
+          echo "SDK=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+
+      - name: Start emulator
+        run: |
+          nohup "$SDK/emulator/emulator" -avd test -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 4096 -cores 4 -no-metrics > emu.log 2>&1 &
+          export PATH="$SDK/platform-tools:$PATH"
+          echo "PATH=$SDK/platform-tools:$PATH" >> "$GITHUB_ENV"
+          sleep 15
+          timeout 240 adb wait-for-device
+          for i in $(seq 1 90); do
+            [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
+            sleep 3
+          done
+          adb shell getprop ro.product.cpu.abilist
+          echo "booted"
+
+      - name: Download dumper APK
+        run: |
+          gh release download sfg2-dumper --pattern "SFG2-dumper.apk" -D . --clobber
+          ls -lh SFG2-dumper.apk
+
+      - name: Install, launch, wait 100s for dump, pull results
+        run: |
+          adb logcat -c
+          adb push SFG2-dumper.apk /data/local/tmp/test.apk
+          echo "=== pm install ==="
+          adb shell pm install -r /data/local/tmp/test.apk 2>&1 | tee install.log
+          sleep 3
+          echo "=== launching ==="
+          adb shell am start -n com.ForgeGames.SpecialForcesGroup2/com.epicgames.ue4.GameActivity 2>&1 | tee launch.log
+          echo "=== waiting 100s for MobileDumper-7 (60s delay + dump time on 74MB lib) ==="
+          sleep 100
+          echo "=== logcat ==="
+          adb logcat -d > full_logcat.txt 2>&1
+          cat install.log
+          cat launch.log
+          grep -iE "MobileDumper|FATAL|AndroidRuntime|signal |dlopen|INSTALL_FAILED" full_logcat.txt | head -150
+          echo "=== pulling dumped SDK ==="
+          mkdir -p dumped_sdk
+          adb pull /sdcard/Android/data/com.ForgeGames.SpecialForcesGroup2/files/MobileDumper-7 dumped_sdk 2>&1 || echo "pull via /sdcard failed, trying run-as path"
+          adb shell run-as com.ForgeGames.SpecialForcesGroup2 ls -la files/MobileDumper-7 2>&1 || true
+          find dumped_sdk -type f 2>/dev/null | head -50
+          tar -czf dumped_sdk.tar.gz dumped_sdk 2>/dev/null || touch dumped_sdk.tar.gz
+
+      - name: Save results to release
+        if: always()
+        run: |
+          touch full_logcat.txt install.log launch.log dumped_sdk.tar.gz
+          gh release upload sfg2-dumper full_logcat.txt install.log launch.log dumped_sdk.tar.gz --clobber

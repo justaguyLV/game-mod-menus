@@ -63,7 +63,7 @@ jobs:
           adb shell pm install -r /data/local/tmp/test.apk 2>&1 | tee install.log
           sleep 3
           echo "=== launching ==="
-          adb shell am start -n com.ForgeGames.SpecialForcesGroup2/com.epicgames.ue4.GameActivity 2>&1 | tee launch.log
+          adb shell monkey -p com.ForgeGames.SpecialForcesGroup2 -c android.intent.category.LAUNCHER 1 2>&1 | tee launch.log
           echo "=== waiting 100s for MobileDumper-7 (60s delay + dump time on 74MB lib) ==="
           sleep 100
           echo "=== logcat ==="

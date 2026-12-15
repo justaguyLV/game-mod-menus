@@ -9,7 +9,7 @@ ROOT="$PWD"
 WORK="$ROOT/work"; rm -rf "$WORK"; mkdir -p "$WORK/out"
 
 echo "### 1. Build MobileDumper-7.so for arm64"
-git clone --depth 1 https://github.com/MJx0/MobileDumper-7.git "$WORK/dumper"
+git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/MJx0/MobileDumper-7.git "$WORK/dumper"
 cd "$WORK/dumper"
 NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
 test -n "$NDK"

@@ -11,6 +11,11 @@ WORK="$ROOT/work"; rm -rf "$WORK"; mkdir -p "$WORK/out"
 echo "### 1. Build MobileDumper-7.so for arm64"
 git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/MJx0/MobileDumper-7.git "$WORK/dumper"
 cd "$WORK/dumper"
+# getprogname() always returns "app_process64" for a zygote-forked app process
+# (bionic caches __progname at exec time, before Android renames the process),
+# so the auto-dump path writes to the wrong external-files dir. Hardcode the real package.
+sed -i 's/getprogname()/"com.ForgeGames.SpecialForcesGroup2"/g' Dumper/main_android.cpp
+grep -n "RunDump(getpid" Dumper/main_android.cpp
 NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
 test -n "$NDK"
 cmake -B builds/android/lib/release/arm64 -S . \

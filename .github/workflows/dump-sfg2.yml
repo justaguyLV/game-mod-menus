@@ -1,0 +1,33 @@
+name: Build SFG2 MobileDumper-7 injector
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: "Build dumper + inject into SFG2 (single-dex touch only)"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          bash sfg2-mod/build_dumper.sh 2>&1 | tee build-sfg2-dumper.log
+      - name: Publish build log
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete build-sfg2-dumper-log --yes --cleanup-tag || true
+          gh release create build-sfg2-dumper-log build-sfg2-dumper.log --title "SFG2 dumper injector build log"
+      - name: Publish
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete sfg2-dumper --yes --cleanup-tag || true
+          gh release create sfg2-dumper work/out/SFG2-dumper.apk \
+            --title "SFG2 + MobileDumper-7 injected (for SDK extraction, not a mod)" \
+            --notes "Debug-only build: injects MobileDumper-7 to dump real UE4 class/function names from this game's memory at runtime. Not for normal play."

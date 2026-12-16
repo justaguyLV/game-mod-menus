@@ -55,47 +55,34 @@ jobs:
           gh release download sfg2-dumper --pattern "SFG2-dumper.apk" -D . --clobber
           ls -lh SFG2-dumper.apk
 
-      - name: Install, launch, wait 100s for dump, pull results
+      - name: Install, launch, wait 100s for dump, pull results, upload diagnostics
+        if: always()
         run: |
+          set +e
           adb logcat -c
           adb push SFG2-dumper.apk /data/local/tmp/test.apk
-          echo "=== pm install ==="
-          adb shell pm install -r /data/local/tmp/test.apk 2>&1 | tee install.log
+          adb shell pm install -r /data/local/tmp/test.apk > install.log 2>&1
           sleep 3
-          echo "=== launching ==="
-          adb shell monkey -p com.ForgeGames.SpecialForcesGroup2 -c android.intent.category.LAUNCHER 1 2>&1 | tee launch.log
-          echo "=== waiting 100s for MobileDumper-7 (60s delay + dump time on 74MB lib) ==="
+          adb shell monkey -p com.ForgeGames.SpecialForcesGroup2 -c android.intent.category.LAUNCHER 1 > launch.log 2>&1
           sleep 100
-          echo "=== logcat ==="
           adb logcat -d > full_logcat.txt 2>&1
-          cat install.log
-          cat launch.log
-          grep -iE "MobileDumper|FATAL|AndroidRuntime|signal |dlopen|INSTALL_FAILED" full_logcat.txt | head -150
-          echo "=== pulling dumped SDK ==="
           mkdir -p dumped_sdk
-          adb pull /sdcard/Android/data/com.ForgeGames.SpecialForcesGroup2/files/MobileDumper-7 dumped_sdk 2>&1 || echo "pull via /sdcard failed, trying run-as path"
-          adb shell run-as com.ForgeGames.SpecialForcesGroup2 ls -la files/MobileDumper-7 2>&1 || true
-          find dumped_sdk -type f 2>/dev/null | head -50
-          tar -czf dumped_sdk.tar.gz dumped_sdk 2>/dev/null || touch dumped_sdk.tar.gz
+          adb pull /sdcard/Android/data/com.ForgeGames.SpecialForcesGroup2/files/MobileDumper-7 dumped_sdk > pull.log 2>&1
+          adb shell run-as com.ForgeGames.SpecialForcesGroup2 ls -la files/MobileDumper-7 > runas_ls.log 2>&1
+          adb shell ls -la /sdcard/Android/data/com.ForgeGames.SpecialForcesGroup2/files/ > datadir_ls.log 2>&1
+          find dumped_sdk -type f > dumped_sdk_filelist.txt 2>&1
+          tar -czf dumped_sdk.tar.gz dumped_sdk 2>/dev/null
 
-      - name: Trim logcat (keep it small and reliable to upload)
-        if: always()
-        run: |
-          touch full_logcat.txt
-          grep -iE "MobileDumper|FATAL|AndroidRuntime|signal |dlopen|INSTALL_FAILED|Permission denied" full_logcat.txt > small_logcat.txt || true
-          tail -c 500000 full_logcat.txt >> small_logcat.txt || true
-          wc -l small_logcat.txt
-          find dumped_sdk -type f 2>/dev/null | sort > dumped_sdk_filelist.txt || touch dumped_sdk_filelist.txt
-          cat dumped_sdk_filelist.txt
+          {
+            echo "=== install.log ==="; cat install.log
+            echo "=== launch.log ==="; cat launch.log
+            echo "=== pull.log ==="; cat pull.log
+            echo "=== runas_ls.log ==="; cat runas_ls.log
+            echo "=== datadir_ls.log ==="; cat datadir_ls.log
+            echo "=== dumped_sdk_filelist.txt ==="; cat dumped_sdk_filelist.txt
+            echo "=== logcat grep (MobileDumper/FATAL/crash/perm) ==="
+            grep -iE "MobileDumper|FATAL|AndroidRuntime|signal |dlopen|INSTALL_FAILED|Permission denied" full_logcat.txt
+          } > diagnostics.txt 2>&1
 
-      - name: Save logs
-        if: always()
-        run: |
-          touch install.log launch.log small_logcat.txt dumped_sdk_filelist.txt
-          gh release upload sfg2-dumper install.log launch.log small_logcat.txt dumped_sdk_filelist.txt --clobber
-
-      - name: Save dumped SDK archive
-        if: always()
-        run: |
-          touch dumped_sdk.tar.gz
-          gh release upload sfg2-dumper dumped_sdk.tar.gz --clobber
+          gh release upload sfg2-dumper diagnostics.txt dumped_sdk.tar.gz --clobber
+          echo "done"

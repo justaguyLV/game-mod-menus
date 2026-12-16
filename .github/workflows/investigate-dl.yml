@@ -7,25 +7,27 @@ jobs:
   investigate:
     runs-on: ubuntu-24.04
     steps:
-      - name: Fetch page raw HTML
+      - name: Fetch + save (one step, curl-based upload for reliability)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
+          set -x
           curl -sL -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" \
             "https://liteapks.com/download/special-forces-group-2-14746/1" -o page.html
           wc -c page.html
-          echo "=== script tags ==="
-          grep -ioE '<script[^>]*>.*</script>' page.html | head -5 || true
-          echo "=== any .apk/.xapk/.zip links in raw html ==="
-          grep -oE 'https?://[^"'"'"' ]+\.(apk|xapk|zip)[^"'"'"' ]*' page.html | sort -u
-          echo "=== any api/ajax endpoints referenced ==="
-          grep -oE '(fetch|axios|XMLHttpRequest|url:)[^;]{0,120}' page.html | head -20
-          echo "=== look for data-* attributes that might hold tokens/ids ==="
-          grep -oE 'data-[a-z-]+="[^"]*"' page.html | sort -u | head -40
+          cp page.html page_debug.txt
 
-      - name: Save page for inspection
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          ls -la page.html || echo "page.html MISSING"
-          gh release delete liteapks-debug --yes --cleanup-tag || true
-          gh release create liteapks-debug page.html --title "liteapks page debug" --notes "debug dump" 2>&1 | tee create.log
+          RESP=$(curl -s -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GH_REPO/releases" \
+            -d "{\"tag_name\":\"liteapks-debug-${{ github.run_id }}\",\"name\":\"liteapks debug\"}")
+          echo "$RESP"
+          UPLOAD_URL=$(echo "$RESP" | python3 -c "import sys,json;print(json.load(sys.stdin)['upload_url'].split('{')[0])")
+          echo "Upload URL: $UPLOAD_URL"
+          curl -s -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Content-Type: text/plain" \
+            --data-binary @page_debug.txt \
+            "$UPLOAD_URL?name=page_debug.txt"

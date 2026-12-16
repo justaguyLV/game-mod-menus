@@ -1,0 +1,30 @@
+name: Investigate liteapks download mechanism
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  investigate:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Fetch page raw HTML
+        run: |
+          curl -sL -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" \
+            "https://liteapks.com/download/special-forces-group-2-14746/1" -o page.html
+          wc -c page.html
+          echo "=== script tags ==="
+          grep -ioE '<script[^>]*>.*</script>' page.html | head -5 || true
+          echo "=== any .apk/.xapk/.zip links in raw html ==="
+          grep -oE 'https?://[^"'"'"' ]+\.(apk|xapk|zip)[^"'"'"' ]*' page.html | sort -u
+          echo "=== any api/ajax endpoints referenced ==="
+          grep -oE '(fetch|axios|XMLHttpRequest|url:)[^;]{0,120}' page.html | head -20
+          echo "=== look for data-* attributes that might hold tokens/ids ==="
+          grep -oE 'data-[a-z-]+="[^"]*"' page.html | sort -u | head -40
+
+      - name: Save page for inspection
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete liteapks-debug --yes --cleanup-tag || true
+          gh release create liteapks-debug page.html --title "liteapks page debug"

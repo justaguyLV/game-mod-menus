@@ -26,5 +26,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          ls -la page.html || echo "page.html MISSING"
           gh release delete liteapks-debug --yes --cleanup-tag || true
-          gh release create liteapks-debug page.html --title "liteapks page debug"
+          gh release create liteapks-debug page.html --title "liteapks page debug" --notes "debug dump" 2>&1 | tee create.log

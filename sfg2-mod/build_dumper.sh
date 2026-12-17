@@ -16,6 +16,14 @@ cd "$WORK/dumper"
 # so the auto-dump path writes to the wrong external-files dir. Hardcode the real package.
 sed -i 's/getprogname()/"com.ForgeGames.SpecialForcesGroup2"/g' Dumper/main_android.cpp
 grep -n "RunDump(getpid" Dumper/main_android.cpp
+
+# UEAnalyzerKitty's generic anchor strings don't exist in this 2019-era UE 4.22.3
+# build, so it can't auto-find GUObjectArray. Register a custom profile with the
+# address found via static XREF-frequency analysis (see SFG2Profile.h for how).
+cp "$ROOT/sfg2-mod/SFG2Profile.h" Dumper/Profile/CustomProfiles/Shared/SFG2.h
+sed -i 's|#include "Profile/CustomProfiles/Shared/PUBG.h"|#include "Profile/CustomProfiles/Shared/PUBG.h"\n#include "Profile/CustomProfiles/Shared/SFG2.h"|' Dumper/main_android.cpp
+sed -i 's|UECustomProfiles.push_back(std::make_shared<PUBGProfile>());|UECustomProfiles.push_back(std::make_shared<PUBGProfile>());\n\t\tUECustomProfiles.push_back(std::make_shared<SFG2Profile>());|' Dumper/main_android.cpp
+grep -n "SFG2Profile" Dumper/main_android.cpp
 NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
 test -n "$NDK"
 cmake -B builds/android/lib/release/arm64 -S . \

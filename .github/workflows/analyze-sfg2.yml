@@ -1,0 +1,49 @@
+name: Analyze SFG2 libUE4.so
+on:
+  workflow_dispatch:
+    inputs:
+      needles:
+        description: "comma-separated EXACT strings to find xrefs for"
+        default: "/Script/CoreUObject,/Script/Engine,None"
+permissions:
+  contents: write
+jobs:
+  analyze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Get libUE4.so
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p work/x out
+          gh release download GAME11 --pattern '*.apk' --dir work
+          unzip -o work/*.apk lib/arm64-v8a/libUE4.so -d work/x
+          ls -la work/x/lib/arm64-v8a/
+      - name: Get Ghidra
+        run: |
+          curl -sL -o ghidra.zip https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_11.3.2_build/ghidra_11.3.2_PUBLIC_20250415.zip
+          unzip -q ghidra.zip
+          sed -i 's/^MAXMEM=.*/MAXMEM=6G/' ghidra_*/support/launch.properties
+      - name: Analyze and dump
+        run: |
+          set -o pipefail
+          mkdir -p gproj out
+          ghidra_*/support/analyzeHeadless "$PWD/gproj" SFG2 \
+            -import work/x/lib/arm64-v8a/libUE4.so \
+            -scriptPath "$PWD/sfg2-mod" \
+            -postScript FindUE4Anchors.java "$PWD/out" "${{ inputs.needles }}" \
+            -deleteProject 2>&1 | tee out/ghidra.log | tail -60
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gzip -kf out/*.c out/*.txt out/*.log || true
+          gh release delete sfg2-anchors --yes --cleanup-tag || true
+          gh release create sfg2-anchors out/*.gz --title "SFG2 UE4 anchor analysis" --notes "xrefs to /Script/CoreUObject etc"

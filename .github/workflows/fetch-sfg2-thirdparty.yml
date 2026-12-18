@@ -1,0 +1,21 @@
+name: Fetch SFG2 thirdparty mod from apkvision
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download + publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -x
+          curl -sL -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36" \
+            -e "https://apkvision.org/" \
+            "https://dl.apkvision.org/special-forces-group-2/sfg-2-mod_4.21-165-apkvision.apk" -o sfg2_thirdparty.apk
+          ls -lh sfg2_thirdparty.apk
+          file sfg2_thirdparty.apk
+          gh release delete sfg2-thirdparty --yes --cleanup-tag || true
+          gh release create sfg2-thirdparty sfg2_thirdparty.apk --title "SFG2 thirdparty mod (apkvision, unaudited)" --notes "Downloaded for security audit before use -- not yet vetted."

@@ -7,21 +7,36 @@ jobs:
   fetch:
     runs-on: ubuntu-24.04
     steps:
-      - name: Download + publish
+      - name: Download + publish (direct REST API)
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          set -x
           curl -sL -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36" \
             -e "https://apkvision.org/" \
             -D headers.txt \
             "https://dl.apkvision.org/special-forces-group-2/sfg-2-mod_4.21-165-apkvision.apk" -o sfg2_thirdparty.apk
-          echo "=== headers ==="
-          cat headers.txt
-          echo "=== file info ==="
-          ls -lh sfg2_thirdparty.apk || echo "FILE MISSING"
-          file sfg2_thirdparty.apk || true
-          head -c 500 sfg2_thirdparty.apk || true
-          echo ""
-          gh release delete sfg2-thirdparty --yes --cleanup-tag || true
-          gh release create sfg2-thirdparty sfg2_thirdparty.apk headers.txt --title "SFG2 thirdparty mod (apkvision, unaudited)" --notes "debug"
+
+          echo "=== headers ==="; cat headers.txt
+          echo "=== file ==="; ls -la sfg2_thirdparty.apk; file sfg2_thirdparty.apk
+
+          RESP=$(curl -s -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GH_REPO/releases" \
+            -d "{\"tag_name\":\"sfg2-thirdparty-${{ github.run_id }}\",\"name\":\"SFG2 thirdparty mod (unaudited)\"}")
+          echo "$RESP"
+          UPLOAD_URL=$(echo "$RESP" | python3 -c "import sys,json;print(json.load(sys.stdin)['upload_url'].split('{')[0])")
+          echo "Upload URL: $UPLOAD_URL"
+
+          curl -s -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Content-Type: application/vnd.android.package-archive" \
+            --data-binary @sfg2_thirdparty.apk \
+            "$UPLOAD_URL?name=sfg2_thirdparty.apk"
+
+          curl -s -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Content-Type: text/plain" \
+            --data-binary @headers.txt \
+            "$UPLOAD_URL?name=headers.txt"

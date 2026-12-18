@@ -1,0 +1,33 @@
+name: Investigate apkvision download mechanism
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  investigate:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Fetch + inspect + save
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -x
+          curl -sL -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36" \
+            "https://apkvision.org/games/action/special-forces-group-2-8512/download/v4.21-apk/" -o page.html
+          wc -c page.html
+          echo "=== direct apk/xapk links ==="
+          grep -oE 'https?://[^"'"'"'<> ]+\.(apk|xapk)[^"'"'"'<> ]*' page.html | sort -u
+          head -c 2000 page.html
+
+          RESP=$(curl -s -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GH_REPO/releases" \
+            -d "{\"tag_name\":\"apkvision-debug-${{ github.run_id }}\",\"name\":\"apkvision debug\"}")
+          UPLOAD_URL=$(echo "$RESP" | python3 -c "import sys,json;print(json.load(sys.stdin)['upload_url'].split('{')[0])")
+          curl -s -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Content-Type: text/plain" \
+            --data-binary @page.html \
+            "$UPLOAD_URL?name=page.html"

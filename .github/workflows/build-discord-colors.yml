@@ -1,0 +1,37 @@
+name: Build Discord Nitro color reskin
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build modded .apks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          bash discord-mod/build.sh 2>&1 | tee build-discord.log
+      - name: Publish build log
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete build-discord-log --yes --cleanup-tag || true
+          gh release create build-discord-log build-discord.log --title "Discord reskin build log"
+      - name: Publish the mod
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete discord-goldred --yes --cleanup-tag || true
+          gh release create discord-goldred work/out/Discord-GoldRed.apks \
+            --title "Discord Nitro colors: yellow/gold/royal-red" \
+            --notes "Resource-only recolor of Nitro/Boost gradients. No code changes."

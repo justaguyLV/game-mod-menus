@@ -14,8 +14,14 @@ jobs:
           set -x
           curl -sL -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36" \
             -e "https://apkvision.org/" \
+            -D headers.txt \
             "https://dl.apkvision.org/special-forces-group-2/sfg-2-mod_4.21-165-apkvision.apk" -o sfg2_thirdparty.apk
-          ls -lh sfg2_thirdparty.apk
-          file sfg2_thirdparty.apk
+          echo "=== headers ==="
+          cat headers.txt
+          echo "=== file info ==="
+          ls -lh sfg2_thirdparty.apk || echo "FILE MISSING"
+          file sfg2_thirdparty.apk || true
+          head -c 500 sfg2_thirdparty.apk || true
+          echo ""
           gh release delete sfg2-thirdparty --yes --cleanup-tag || true
-          gh release create sfg2-thirdparty sfg2_thirdparty.apk --title "SFG2 thirdparty mod (apkvision, unaudited)" --notes "Downloaded for security audit before use -- not yet vetted."
+          gh release create sfg2-thirdparty sfg2_thirdparty.apk headers.txt --title "SFG2 thirdparty mod (apkvision, unaudited)" --notes "debug"

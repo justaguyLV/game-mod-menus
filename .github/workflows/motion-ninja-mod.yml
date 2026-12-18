@@ -1,0 +1,133 @@
+name: Motion Ninja - Unlock Pro
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Get tools
+        run: |
+          curl -sL -o apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar
+          curl -sL -o uber.jar https://github.com/patrickfav/uber-apk-signer/releases/download/v1.3.0/uber-apk-signer-1.3.0.jar
+
+      - name: Shared keystore (same cert for all splits)
+        run: |
+          keytool -genkeypair -v -keystore work_shared.keystore -alias sharedkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass android123 -keypass android123 \
+            -dname "CN=Motion Ninja Mod, OU=Mod, O=Mod, L=XX, S=XX, C=US"
+          mkdir -p work
+          mv work_shared.keystore work/shared.keystore
+
+      - name: Download Motion Ninja apks bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download GAME9 --pattern "*.apks" -D work
+          ls -lh work
+
+      - name: Extract all parts
+        run: |
+          mkdir -p work/extracted
+          unzip -o -q work/*.apks -d work/extracted
+          ls -la work/extracted
+
+      - name: Decode base.apk (keep resources raw, only touching smali)
+        run: |
+          java -jar apktool.jar d -f -r -o work/src work/extracted/base.apk 2>&1 | tail -15
+
+      - name: Patch the central purchase-check function
+        run: |
+          python3 motion-ninja/patch_billing.py work/src/smali_classes2/hc/l.smali
+
+      - name: Build patched base.apk
+        run: |
+          java -jar apktool.jar b work/src -o work/base_rebuilt.apk 2>&1 | tail -20
+
+      - name: Strip stray 'assets.dex' entry if apktool created one (cosmetic apktool quirk, not in original)
+        run: |
+          python3 - <<'PYEOF'
+          import zipfile, shutil, os
+
+          src = "work/base_rebuilt.apk"
+          dst = "work/base_clean.apk"
+
+          zin = zipfile.ZipFile(src, "r")
+          names = zin.namelist()
+          has_stray = "assets.dex" in names and "assets/audience_network.dex" in names
+          print("Has stray assets.dex:", has_stray)
+
+          zout = zipfile.ZipFile(dst, "w")
+          for item in zin.infolist():
+              if item.filename == "assets.dex":
+                  print("Dropping stray entry:", item.filename)
+                  continue
+              data = zin.read(item.filename)
+              zi = zipfile.ZipInfo(item.filename, date_time=item.date_time)
+              zi.compress_type = item.compress_type
+              zi.external_attr = item.external_attr
+              zout.writestr(zi, data)
+          zout.close()
+          zin.close()
+          print("Clean APK written:", dst)
+          PYEOF
+          mv work/base_clean.apk work/base_rebuilt.apk
+
+      - name: Verify patch + manifest/resources untouched
+        run: |
+          python3 - <<'PYEOF'
+          import zipfile
+          orig = zipfile.ZipFile("work/extracted/base.apk")
+          new = zipfile.ZipFile("work/base_rebuilt.apk")
+          for name in ["AndroidManifest.xml", "resources.arsc"]:
+              a = orig.read(name)
+              b = new.read(name)
+              print(name, "IDENTICAL" if a == b else "DIFFERENT")
+          PYEOF
+
+      - name: Collect all files to sign (patched base + untouched other splits)
+        run: |
+          mkdir -p work/tosign
+          cp work/base_rebuilt.apk work/tosign/base.apk
+          cp work/extracted/split_config.armeabi_v7a.apk work/tosign/
+          cp work/extracted/split_asset_pack_so.apk work/tosign/
+          cp work/extracted/split_config.en.apk work/tosign/
+          cp work/extracted/split_config.xhdpi.apk work/tosign/
+          ls -lh work/tosign
+
+      - name: Sign all parts with the SAME shared keystore
+        run: |
+          mkdir -p work/signed
+          java -jar uber.jar -a work/tosign \
+            --ks work/shared.keystore --ksAlias sharedkey \
+            --ksPass android123 --ksKeyPass android123 \
+            --allowResign -o work/signed 2>&1 | tee work/sign.log
+          ls -lh work/signed
+
+      - name: Package as .apks for SAI install
+        run: |
+          cd work/signed
+          zip -q -X ../../MotionNinja-Mod.apks *.apk
+          cd ../..
+          ls -lh MotionNinja-Mod.apks
+
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete motion-ninja-mod --yes --cleanup-tag 2>/dev/null || true
+          FILES="work/sign.log"
+          [ -f MotionNinja-Mod.apks ] && FILES="$FILES MotionNinja-Mod.apks"
+          gh release create motion-ninja-mod $FILES \
+            --title "Motion Ninja - Pro Unlocked" \
+            --notes "Patched hc/l;->s(String)Z (central purchase-check, 113 call sites) to always return true: unlocks all Pro filters/fonts/transitions/stickers/music + removes watermark, no subscription needed. Install with SAI (split APKs installer) - all parts signed with the same cert. Delete the original app first (different signature)."

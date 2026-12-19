@@ -27,7 +27,7 @@ python3 "$ROOT/discord-mod/patch_colors_arsc.py" "$WORK/resources.arsc"
 cp "$WORK/splits/base.apk" "$WORK/rebuilt_base.apk"
 mkdir -p "$WORK/stage"
 cp "$WORK/resources.arsc" "$WORK/stage/resources.arsc"
-( cd "$WORK/stage" && zip -q "$WORK/rebuilt_base.apk" resources.arsc )
+( cd "$WORK/stage" && zip -q -0 -X "$WORK/rebuilt_base.apk" resources.arsc )  # -0: STORE, Android requires resources.arsc uncompressed
 
 echo "### 3. Sign base + the native/density/language splits we're shipping"
 java -jar "$WORK/signer.jar" -a \

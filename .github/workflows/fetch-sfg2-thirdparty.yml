@@ -1,4 +1,4 @@
-name: Fetch SFG2 thirdparty mod from apkvision
+name: Fetch SFG2 thirdparty mod from apkvision (fresh link)
 on:
   workflow_dispatch:
 permissions:
@@ -7,36 +7,36 @@ jobs:
   fetch:
     runs-on: ubuntu-24.04
     steps:
-      - name: Download + publish (direct REST API)
+      - name: Fetch fresh download page, extract link, download, publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          curl -sL -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36" \
-            -e "https://apkvision.org/" \
-            -D headers.txt \
-            "https://dl.apkvision.org/special-forces-group-2/sfg-2-mod_4.21-165-apkvision.apk" -o sfg2_thirdparty.apk
+          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+          curl -sL -A "$UA" -c cookies.txt \
+            "https://apkvision.org/games/action/special-forces-group-2-8512/download/v4.21-apk/" -o dlpage.html
+          wc -c dlpage.html
+          LINK=$(grep -oE 'https?://[^"'"'"'<> ]+\.(apk|xapk)[^"'"'"'<> ]*' dlpage.html | sort -u | head -1)
+          echo "Fresh link: $LINK"
 
-          echo "=== headers ==="; cat headers.txt
-          echo "=== file ==="; ls -la sfg2_thirdparty.apk; file sfg2_thirdparty.apk
+          if [ -n "$LINK" ]; then
+            curl -sL -A "$UA" -b cookies.txt -e "https://apkvision.org/" \
+              -D headers.txt "$LINK" -o sfg2_thirdparty.apk
+          fi
+          echo "=== headers ==="; cat headers.txt 2>/dev/null || echo "no headers file"
+          echo "=== file ==="; ls -la sfg2_thirdparty.apk 2>/dev/null; file sfg2_thirdparty.apk 2>/dev/null
 
           RESP=$(curl -s -X POST \
             -H "Authorization: Bearer $GH_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/$GH_REPO/releases" \
-            -d "{\"tag_name\":\"sfg2-thirdparty-${{ github.run_id }}\",\"name\":\"SFG2 thirdparty mod (unaudited)\"}")
-          echo "$RESP"
+            -d "{\"tag_name\":\"sfg2-tp2-${{ github.run_id }}\",\"name\":\"SFG2 thirdparty mod attempt 2\"}")
           UPLOAD_URL=$(echo "$RESP" | python3 -c "import sys,json;print(json.load(sys.stdin)['upload_url'].split('{')[0])")
-          echo "Upload URL: $UPLOAD_URL"
 
-          curl -s -X POST \
-            -H "Authorization: Bearer $GH_TOKEN" \
+          [ -f sfg2_thirdparty.apk ] && curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" \
             -H "Content-Type: application/vnd.android.package-archive" \
-            --data-binary @sfg2_thirdparty.apk \
-            "$UPLOAD_URL?name=sfg2_thirdparty.apk"
-
-          curl -s -X POST \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Content-Type: text/plain" \
-            --data-binary @headers.txt \
-            "$UPLOAD_URL?name=headers.txt"
+            --data-binary @sfg2_thirdparty.apk "$UPLOAD_URL?name=sfg2_thirdparty.apk"
+          curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Content-Type: text/plain" --data-binary @dlpage.html "$UPLOAD_URL?name=dlpage.html"
+          [ -f headers.txt ] && curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Content-Type: text/plain" --data-binary @headers.txt "$UPLOAD_URL?name=headers.txt"

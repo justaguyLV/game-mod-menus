@@ -1,0 +1,90 @@
+name: CapCut - Morphe Patch (Bypass Signature Check + Unlock)
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Clone and build morphe-cli
+        run: |
+          git clone https://github.com/MorpheApp/morphe-cli.git
+          cd morphe-cli
+          TAG=$(git tag -l --sort=-creatordate | grep -v '-' | head -n 1)
+          echo "Using morphe-cli tag: $TAG"
+          git checkout "$TAG"
+          ./gradlew cleanShadowJar shadowJar --no-daemon 2>&1 | tail -40
+          ls -la build/libs/
+
+      - name: Clone and build kveld9 CapCut patches
+        run: |
+          git clone https://github.com/kveld9/kveld-extra-morphe-patches.git
+          cd kveld-extra-morphe-patches
+          TAG=$(git tag -l --sort=-creatordate | grep -v '-' | head -n 1)
+          echo "Using patches tag: $TAG"
+          git checkout "$TAG" || echo "no matching tag, using main"
+          ./gradlew clean jar --no-daemon 2>&1 | tail -60
+          find . -name "*.jar" -o -name "*.mpp" | head -20
+
+      - name: Download CapCut apks bundle from our release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download GAME12 --pattern "*.apks" -D . --repo justaguyLV/game-mod-menus
+          mv CapCut_20.6.0.apks capcut.apkm
+          ls -lh capcut.apkm
+
+      - name: Generate keystore
+        run: |
+          keytool -genkeypair -v -keystore morphe.keystore -alias morphekey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass morphe123 -keypass morphe123 \
+            -dname "CN=CapCut Mod, OU=Mod, O=Mod, L=XX, S=XX, C=US"
+
+      - name: List available CapCut patches (discovery)
+        run: |
+          CLI_JAR=$(find morphe-cli/build/libs -name "*-all.jar" | head -1)
+          PATCH_JAR=$(find kveld-extra-morphe-patches -name "*.jar" | grep -v sources | head -1)
+          echo "CLI_JAR=$CLI_JAR"
+          echo "PATCH_JAR=$PATCH_JAR"
+          java -jar "$CLI_JAR" list-patches --patches "$PATCH_JAR" --filter-package-name com.lemon.lvoverseas 2>&1 | tee patches_list.txt | head -100
+
+      - name: Apply patches (bypass signature check + unlock + remove watermark)
+        run: |
+          CLI_JAR=$(find morphe-cli/build/libs -name "*-all.jar" | head -1)
+          PATCH_JAR=$(find kveld-extra-morphe-patches -name "*.jar" | grep -v sources | head -1)
+          java -jar "$CLI_JAR" patch \
+            --patches "$PATCH_JAR" \
+            -e "Bypass Signature Check" \
+            -e "Unlock Premium" \
+            -e "Unlock Premium Templates" \
+            -e "Unlock Ultra HD Export" \
+            -e "Remove Watermark" \
+            -e "Bypass Unsafe Package Modal" \
+            --keystore morphe.keystore \
+            --keystore-password morphe123 \
+            --keystore-entry-alias morphekey \
+            --keystore-entry-password morphe123 \
+            -o CapCut-MorpheMod.apk \
+            capcut.apkm 2>&1 | tee morphe_patch.log | tail -150
+          ls -lh CapCut-MorpheMod.apk 2>/dev/null || echo "OUTPUT MISSING"
+
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete capcut-morphe-mod --yes --cleanup-tag 2>/dev/null || true
+          FILES="patches_list.txt morphe_patch.log"
+          [ -f CapCut-MorpheMod.apk ] && FILES="$FILES CapCut-MorpheMod.apk"
+          gh release create capcut-morphe-mod $FILES \
+            --title "CapCut - Morphe Patched (sig-check bypass + unlock)" \
+            --notes "Built with Morphe CLI + kveld9 community patches: Bypass Signature Check (spoofs embedded cert hash to match repack key), Unlock Premium/Templates/Ultra HD Export, Remove Watermark. Delete original CapCut first (different signature)."

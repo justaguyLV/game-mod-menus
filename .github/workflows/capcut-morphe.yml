@@ -16,13 +16,19 @@ jobs:
 
       - name: Clone and build morphe-cli
         run: |
-          git clone https://github.com/MorpheApp/morphe-cli.git
-          cd morphe-cli
-          TAG=$(git tag -l --sort=-creatordate | grep -v '-' | head -n 1)
-          echo "Using morphe-cli tag: $TAG"
-          git checkout "$TAG"
-          ./gradlew cleanShadowJar shadowJar --no-daemon 2>&1 | tail -40
-          ls -la build/libs/
+          set +e
+          {
+            git clone https://github.com/MorpheApp/morphe-cli.git
+            cd morphe-cli
+            TAG=$(git tag -l --sort=-creatordate | grep -v '-' | head -n 1)
+            echo "Using morphe-cli tag: $TAG"
+            git checkout "$TAG"
+            chmod +x gradlew
+            ./gradlew cleanShadowJar shadowJar --no-daemon --stacktrace
+            echo "gradle exit: $?"
+            ls -la build/libs/
+          } > ../morphecli_build.log 2>&1
+          cat ../morphecli_build.log | tail -150
 
       - name: Clone and build kveld9 CapCut patches
         run: |

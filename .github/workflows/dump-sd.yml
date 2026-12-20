@@ -49,15 +49,20 @@ jobs:
         if: always()
         run: |
           set +e
-          cd work/il2cpp
-          tar -czf ../out.tar.gz out 2>&1
-          echo "tar exit: $?"
-          ls -la ..
-          cd ../..
-          gh release delete sd-dump --yes --cleanup-tag 2>&1
-          echo "delete exit: $?"
-          FILES="work/dumper.log"
-          [ -f work/out.tar.gz ] && FILES="$FILES work/out.tar.gz"
-          echo "FILES=$FILES"
-          gh release create sd-dump $FILES --title "Sonic Dash Il2CppDumper output" --notes "dumper.log always; out.tar.gz (whole out/ dir) if it exists" 2>&1
-          echo "create exit: $?"
+          {
+            cd work/il2cpp
+            tar -czf ../out.tar.gz out 2>&1
+            echo "tar exit: $?"
+            ls -la ..
+            cd ../..
+            gh release delete sd-dump --yes --cleanup-tag 2>&1
+            echo "delete exit: $?"
+            FILES="work/dumper.log"
+            [ -f work/out.tar.gz ] && FILES="$FILES work/out.tar.gz"
+            echo "FILES=$FILES"
+            gh release create sd-dump $FILES --title "Sonic Dash Il2CppDumper output" --notes "dumper.log always; out.tar.gz (whole out/ dir) if it exists" 2>&1
+            echo "create exit: $?"
+          } > work/publish_debug.log 2>&1
+          cat work/publish_debug.log
+          gh release upload Game14 work/publish_debug.log --clobber 2>&1
+          echo "upload debug exit: $?"

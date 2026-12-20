@@ -16,10 +16,18 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Clone and build morphe-cli
+      - name: Clone morphe-cli (no auth env vars active here)
+        run: |
+          unset GITHUB_TOKEN
+          git clone https://github.com/MorpheApp/morphe-cli.git
+          cd morphe-cli
+          TAG=$(git tag -l --sort=-creatordate | grep -v '-' | head -n 1)
+          echo "Using morphe-cli tag: $TAG"
+          git checkout "$TAG"
+          chmod +x gradlew
+
+      - name: Build morphe-cli (auth env vars only here, for Gradle)
         env:
-          GITHUB_ACTOR: ${{ github.actor }}
-          GITHUB_TOKEN: ${{ github.token }}
           ORG_GRADLE_PROJECT_githubUsername: ${{ github.actor }}
           ORG_GRADLE_PROJECT_githubPassword: ${{ github.token }}
           GPR_USER: ${{ github.actor }}
@@ -27,22 +35,23 @@ jobs:
         run: |
           set +e
           exec > >(tee morphecli_build.log) 2>&1
-          git clone https://github.com/MorpheApp/morphe-cli.git
-          echo "clone exit: $?"
           cd morphe-cli
-          TAG=$(git tag -l --sort=-creatordate | grep -v '-' | head -n 1)
-          echo "Using morphe-cli tag: $TAG"
-          git checkout "$TAG"
-          echo "checkout exit: $?"
-          chmod +x gradlew
           ./gradlew cleanShadowJar shadowJar --no-daemon --stacktrace
           echo "gradle exit: $?"
           ls -la build/libs/
 
-      - name: Clone and build kveld9 CapCut patches
+      - name: Clone kveld9 CapCut patches (no auth env vars active here)
+        run: |
+          unset GITHUB_TOKEN
+          git clone https://github.com/kveld9/kveld-extra-morphe-patches.git
+          cd kveld-extra-morphe-patches
+          TAG=$(git tag -l --sort=-creatordate | grep -v '-' | head -n 1)
+          echo "Using patches tag: $TAG"
+          git checkout "$TAG" || echo "no matching tag, using main"
+          chmod +x gradlew
+
+      - name: Build kveld9 patches (auth env vars only here, for Gradle)
         env:
-          GITHUB_ACTOR: ${{ github.actor }}
-          GITHUB_TOKEN: ${{ github.token }}
           ORG_GRADLE_PROJECT_githubUsername: ${{ github.actor }}
           ORG_GRADLE_PROJECT_githubPassword: ${{ github.token }}
           GPR_USER: ${{ github.actor }}
@@ -50,15 +59,10 @@ jobs:
         run: |
           set +e
           exec > >(tee kveld9_build.log) 2>&1
-          git clone https://github.com/kveld9/kveld-extra-morphe-patches.git
           cd kveld-extra-morphe-patches
-          TAG=$(git tag -l --sort=-creatordate | grep -v '-' | head -n 1)
-          echo "Using patches tag: $TAG"
-          git checkout "$TAG" || echo "no matching tag, using main"
-          chmod +x gradlew
           ./gradlew clean jar --no-daemon --stacktrace
           echo "gradle exit: $?"
-          find . -name "*.jar" -o -name "*.mpp" | head -20
+          find . -name "*.jar" -o -name "*.mpp"
 
       - name: Download CapCut apks bundle from our release
         env:
@@ -75,44 +79,49 @@ jobs:
             -storepass morphe123 -keypass morphe123 \
             -dname "CN=CapCut Mod, OU=Mod, O=Mod, L=XX, S=XX, C=US"
 
-      - name: List available CapCut patches (discovery)
+      - name: Locate built jars
         run: |
           CLI_JAR=$(find morphe-cli/build/libs -name "*-all.jar" | head -1)
-          PATCH_JAR=$(find kveld-extra-morphe-patches -name "*.jar" | grep -v sources | head -1)
-          echo "CLI_JAR=$CLI_JAR"
-          echo "PATCH_JAR=$PATCH_JAR"
-          java -jar "$CLI_JAR" list-patches --patches "$PATCH_JAR" --filter-package-name com.lemon.lvoverseas 2>&1 | tee patches_list.txt | head -100
+          PATCH_JAR=$(find kveld-extra-morphe-patches -name "*.jar" -newer kveld-extra-morphe-patches/gradlew | grep -v sources | grep -viE "buildSrc|gradle-wrapper" | head -1)
+          echo "CLI_JAR=$CLI_JAR" >> jars.env
+          echo "PATCH_JAR=$PATCH_JAR" >> jars.env
+          cat jars.env
+          find kveld-extra-morphe-patches -name "*.jar" -o -name "*.mpp"
+
+      - name: List available CapCut patches (discovery)
+        run: |
+          source jars.env
+          echo "CLI_JAR=$CLI_JAR PATCH_JAR=$PATCH_JAR"
+          java -jar "$CLI_JAR" list-patches --patches="$PATCH_JAR" -f com.lemon.lvoverseas 2>&1 | tee patches_list.txt | head -150
 
       - name: Apply patches (bypass signature check + unlock + remove watermark)
         run: |
-          CLI_JAR=$(find morphe-cli/build/libs -name "*-all.jar" | head -1)
-          PATCH_JAR=$(find kveld-extra-morphe-patches -name "*.jar" | grep -v sources | head -1)
+          source jars.env
           java -jar "$CLI_JAR" patch \
-            --patches "$PATCH_JAR" \
+            --patches="$PATCH_JAR" \
             -e "Bypass Signature Check" \
             -e "Unlock Premium" \
-            -e "Unlock Premium Templates" \
-            -e "Unlock Ultra HD Export" \
             -e "Remove Watermark" \
-            -e "Bypass Unsafe Package Modal" \
-            --keystore morphe.keystore \
-            --keystore-password morphe123 \
-            --keystore-entry-alias morphekey \
-            --keystore-entry-password morphe123 \
+            --keystore=morphe.keystore \
+            --keystore-password=morphe123 \
+            --keystore-entry-alias=morphekey \
+            --keystore-entry-password=morphe123 \
             -o CapCut-MorpheMod.apk \
             capcut.apkm 2>&1 | tee morphe_patch.log | tail -150
           ls -lh CapCut-MorpheMod.apk 2>/dev/null || echo "OUTPUT MISSING"
 
-      - name: Commit debug log into repo (readable even if build failed)
+      - name: Commit debug logs into repo
         if: always()
         run: |
           mkdir -p debug
-          cp morphe-cli/morphecli_build.log debug/capcut_morphecli_build.log 2>/dev/null || cp morphe-cli/morphecli_build.log debug/capcut_morphecli_build.log 2>/dev/null || cp morphecli_build.log debug/capcut_morphecli_build.log 2>/dev/null || echo "missing" > debug/capcut_morphecli_build.log
-          cp kveld-extra-morphe-patches/kveld9_build.log debug/capcut_kveld9_build.log 2>/dev/null || cp kveld9_build.log debug/capcut_kveld9_build.log 2>/dev/null || echo "missing" > debug/capcut_kveld9_build.log
+          cp morphecli_build.log debug/capcut_morphecli_build.log 2>/dev/null || echo "missing" > debug/capcut_morphecli_build.log
+          cp kveld9_build.log debug/capcut_kveld9_build.log 2>/dev/null || echo "missing" > debug/capcut_kveld9_build.log
+          cp jars.env debug/capcut_jars.log 2>/dev/null || echo "missing" > debug/capcut_jars.log
+          cp patches_list.txt debug/capcut_patches_list.log 2>/dev/null || echo "missing" > debug/capcut_patches_list.log
           git config user.name "github-actions"
           git config user.email "actions@github.com"
-          git add debug/capcut_morphecli_build.log debug/capcut_kveld9_build.log
-          git commit -m "capcut morphe-cli build debug log" || echo "nothing to commit"
+          git add debug/capcut_morphecli_build.log debug/capcut_kveld9_build.log debug/capcut_jars.log debug/capcut_patches_list.log
+          git commit -m "capcut morphe build debug logs" || echo "nothing to commit"
           git push || echo "push failed"
 
       - name: Publish
@@ -125,4 +134,4 @@ jobs:
           [ -f CapCut-MorpheMod.apk ] && FILES="$FILES CapCut-MorpheMod.apk"
           gh release create capcut-morphe-mod $FILES \
             --title "CapCut - Morphe Patched (sig-check bypass + unlock)" \
-            --notes "Built with Morphe CLI + kveld9 community patches: Bypass Signature Check (spoofs embedded cert hash to match repack key), Unlock Premium/Templates/Ultra HD Export, Remove Watermark. Delete original CapCut first (different signature)."
+            --notes "Built with Morphe CLI + kveld9 community patches."

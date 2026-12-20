@@ -48,10 +48,16 @@ jobs:
       - name: Publish whatever we got
         if: always()
         run: |
+          set +e
           cd work/il2cpp
-          tar -czf ../out.tar.gz out 2>/dev/null || true
+          tar -czf ../out.tar.gz out 2>&1
+          echo "tar exit: $?"
+          ls -la ..
           cd ../..
-          gh release delete sd-dump --yes --cleanup-tag || true
+          gh release delete sd-dump --yes --cleanup-tag 2>&1
+          echo "delete exit: $?"
           FILES="work/dumper.log"
           [ -f work/out.tar.gz ] && FILES="$FILES work/out.tar.gz"
-          gh release create sd-dump $FILES --title "Sonic Dash Il2CppDumper output" --notes "dumper.log always; out.tar.gz (whole out/ dir) if it exists"
+          echo "FILES=$FILES"
+          gh release create sd-dump $FILES --title "Sonic Dash Il2CppDumper output" --notes "dumper.log always; out.tar.gz (whole out/ dir) if it exists" 2>&1
+          echo "create exit: $?"

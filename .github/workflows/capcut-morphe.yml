@@ -83,6 +83,17 @@ jobs:
             capcut.apkm 2>&1 | tee morphe_patch.log | tail -150
           ls -lh CapCut-MorpheMod.apk 2>/dev/null || echo "OUTPUT MISSING"
 
+      - name: Commit debug log into repo (readable even if build failed)
+        if: always()
+        run: |
+          mkdir -p debug
+          cp morphecli_build.log debug/capcut_morphecli_build.log 2>/dev/null || echo "missing" > debug/capcut_morphecli_build.log
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add debug/capcut_morphecli_build.log
+          git commit -m "capcut morphe-cli build debug log" || echo "nothing to commit"
+          git push || echo "push failed"
+
       - name: Publish
         if: always()
         env:

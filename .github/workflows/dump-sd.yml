@@ -25,10 +25,13 @@ jobs:
           unzip -p work/base.apk assets/bin/Data/Managed/Metadata/global-metadata.dat > work/il2cpp/global-metadata.dat
           ls -la work/il2cpp
 
-      - name: Get Il2CppDumper
+      - name: Get Il2CppDumper (v39-capable fork, self-contained Linux build)
         run: |
-          curl -sL -o work/dumper.zip https://github.com/Perfare/Il2CppDumper/releases/download/v6.7.46/Il2CppDumper-net6-v6.7.46.zip
-          unzip -o -q work/dumper.zip -d work/dumper
+          curl -sL -o work/dumper.tar.gz https://github.com/silvachaves241/Il2CppDumper/releases/download/v0.1.4/Il2CppDumper-v0.1.4-linux-x64.tar.gz
+          mkdir -p work/dumper
+          tar -xzf work/dumper.tar.gz -C work/dumper
+          chmod +x work/dumper/Il2CppDumper
+          ls -la work/dumper
           python3 -c "
           import json
           p = 'work/dumper/config.json'
@@ -36,16 +39,13 @@ jobs:
           c['RequireAnyKey'] = False
           json.dump(c, open(p, 'w'), indent=2)
           "
-          ls -la work/dumper
-          dotnet --version
 
       - name: Run Il2CppDumper
         run: |
           set +e
           cd work/il2cpp
           mkdir -p "$PWD/out"
-          export DOTNET_ROLL_FORWARD=LatestMajor
-          echo "" | timeout 90 dotnet "$GITHUB_WORKSPACE/work/dumper/Il2CppDumper.dll" "$PWD/libil2cpp.so" "$PWD/global-metadata.dat" "$PWD/out" < /dev/null > ../dumper.log 2>&1
+          echo "" | timeout 120 "$GITHUB_WORKSPACE/work/dumper/Il2CppDumper" "$PWD/libil2cpp.so" "$PWD/global-metadata.dat" "$PWD/out" < /dev/null > ../dumper.log 2>&1
           echo "exit code: $?" >> ../dumper.log
           echo "--- out dir ---" >> ../dumper.log
           ls -la out >> ../dumper.log 2>&1

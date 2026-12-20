@@ -17,6 +17,13 @@ jobs:
           java-version: "21"
 
       - name: Clone and build morphe-cli
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ github.token }}
+          ORG_GRADLE_PROJECT_githubUsername: ${{ github.actor }}
+          ORG_GRADLE_PROJECT_githubPassword: ${{ github.token }}
+          GPR_USER: ${{ github.actor }}
+          GPR_KEY: ${{ github.token }}
         run: |
           set +e
           exec > >(tee morphecli_build.log) 2>&1

@@ -19,18 +19,18 @@ jobs:
       - name: Clone and build morphe-cli
         run: |
           set +e
-          {
-            git clone https://github.com/MorpheApp/morphe-cli.git
-            cd morphe-cli
-            TAG=$(git tag -l --sort=-creatordate | grep -v '-' | head -n 1)
-            echo "Using morphe-cli tag: $TAG"
-            git checkout "$TAG"
-            chmod +x gradlew
-            ./gradlew cleanShadowJar shadowJar --no-daemon --stacktrace
-            echo "gradle exit: $?"
-            ls -la build/libs/
-          } > ../morphecli_build.log 2>&1
-          cat ../morphecli_build.log | tail -150
+          exec > >(tee morphecli_build.log) 2>&1
+          git clone https://github.com/MorpheApp/morphe-cli.git
+          echo "clone exit: $?"
+          cd morphe-cli
+          TAG=$(git tag -l --sort=-creatordate | grep -v '-' | head -n 1)
+          echo "Using morphe-cli tag: $TAG"
+          git checkout "$TAG"
+          echo "checkout exit: $?"
+          chmod +x gradlew
+          ./gradlew cleanShadowJar shadowJar --no-daemon --stacktrace
+          echo "gradle exit: $?"
+          ls -la build/libs/
 
       - name: Clone and build kveld9 CapCut patches
         run: |
@@ -89,7 +89,7 @@ jobs:
         if: always()
         run: |
           mkdir -p debug
-          cp morphecli_build.log debug/capcut_morphecli_build.log 2>/dev/null || echo "missing" > debug/capcut_morphecli_build.log
+          cp morphe-cli/morphecli_build.log debug/capcut_morphecli_build.log 2>/dev/null || cp morphecli_build.log debug/capcut_morphecli_build.log 2>/dev/null || echo "missing" > debug/capcut_morphecli_build.log
           git config user.name "github-actions"
           git config user.email "actions@github.com"
           git add debug/capcut_morphecli_build.log

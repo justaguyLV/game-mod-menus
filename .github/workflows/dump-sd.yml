@@ -15,12 +15,14 @@ jobs:
           gh release download Game14 --pattern '*.apks' --dir work --clobber
           ls -la work
           unzip -o work/*.apks base.apk split_config.armeabi_v7a.apk -d work
+
       - name: Extract libil2cpp.so + global-metadata.dat
         run: |
           mkdir -p work/il2cpp
           unzip -p work/split_config.armeabi_v7a.apk lib/armeabi-v7a/libil2cpp.so > work/il2cpp/libil2cpp.so
           unzip -p work/base.apk assets/bin/Data/Managed/Metadata/global-metadata.dat > work/il2cpp/global-metadata.dat
           ls -la work/il2cpp
+
       - name: Get Il2CppDumper
         run: |
           curl -sL -o work/dumper.zip https://github.com/Perfare/Il2CppDumper/releases/download/v6.7.46/Il2CppDumper-net6-v6.7.46.zip
@@ -34,6 +36,7 @@ jobs:
           "
           ls -la work/dumper
           dotnet --version
+
       - name: Run Il2CppDumper
         run: |
           set +e
@@ -45,24 +48,40 @@ jobs:
           echo "--- out dir ---" >> ../dumper.log
           ls -la out >> ../dumper.log 2>&1
           cat ../dumper.log
-      - name: Publish whatever we got
+
+      - name: Package output
         if: always()
         run: |
           set +e
-          {
-            cd work/il2cpp
-            tar -czf ../out.tar.gz out 2>&1
-            echo "tar exit: $?"
-            ls -la ..
-            cd ../..
-            gh release delete sd-dump --yes --cleanup-tag 2>&1
-            echo "delete exit: $?"
-            FILES="work/dumper.log"
-            [ -f work/out.tar.gz ] && FILES="$FILES work/out.tar.gz"
-            echo "FILES=$FILES"
-            gh release create sd-dump $FILES --title "Sonic Dash Il2CppDumper output" --notes "dumper.log always; out.tar.gz (whole out/ dir) if it exists" 2>&1
-            echo "create exit: $?"
-          } > work/publish_debug.log 2>&1
-          cat work/publish_debug.log
-          gh release upload Game14 work/publish_debug.log --clobber 2>&1
-          echo "upload debug exit: $?"
+          cd work/il2cpp
+          tar -czf ../out.tar.gz out 2>&1
+          cd ../..
+          ls -lh work/*.log work/*.tar.gz 2>&1
+
+      - name: Publish (raw curl upload, no gh CLI)
+        if: always()
+        run: |
+          set +e
+          REL=$(curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/justaguyLV/game-mod-menus/releases/tags/sd-dump")
+          STATUS=$(echo "$REL" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d.get("id","none"))')
+          if [ "$STATUS" = "none" ]; then
+            CREATE=$(curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/justaguyLV/game-mod-menus/releases" \
+              -d '{"tag_name":"sd-dump","name":"Sonic Dash Il2CppDumper output"}')
+            echo "$CREATE" > work/create_resp.json
+            UPLOAD_URL=$(echo "$CREATE" | python3 -c 'import sys,json; print(json.load(sys.stdin)["upload_url"].split("{")[0])')
+          else
+            UPLOAD_URL=$(echo "$REL" | python3 -c 'import sys,json; print(json.load(sys.stdin)["upload_url"].split("{")[0])')
+          fi
+          echo "upload_url=$UPLOAD_URL"
+          for f in work/dumper.log work/out.tar.gz; do
+            if [ -f "$f" ]; then
+              BASENAME=$(basename "$f")
+              CODE=$(curl -s -o /tmp/up_resp.json -w "%{http_code}" -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" --data-binary "@$f" "$UPLOAD_URL?name=$BASENAME")
+              echo "upload $BASENAME -> $CODE"
+              cat /tmp/up_resp.json
+              echo
+            else
+              echo "missing: $f"
+            fi
+          done

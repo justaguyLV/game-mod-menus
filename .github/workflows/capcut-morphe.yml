@@ -40,13 +40,24 @@ jobs:
           ls -la build/libs/
 
       - name: Clone and build kveld9 CapCut patches
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ github.token }}
+          ORG_GRADLE_PROJECT_githubUsername: ${{ github.actor }}
+          ORG_GRADLE_PROJECT_githubPassword: ${{ github.token }}
+          GPR_USER: ${{ github.actor }}
+          GPR_KEY: ${{ github.token }}
         run: |
+          set +e
+          exec > >(tee kveld9_build.log) 2>&1
           git clone https://github.com/kveld9/kveld-extra-morphe-patches.git
           cd kveld-extra-morphe-patches
           TAG=$(git tag -l --sort=-creatordate | grep -v '-' | head -n 1)
           echo "Using patches tag: $TAG"
           git checkout "$TAG" || echo "no matching tag, using main"
-          ./gradlew clean jar --no-daemon 2>&1 | tail -60
+          chmod +x gradlew
+          ./gradlew clean jar --no-daemon --stacktrace
+          echo "gradle exit: $?"
           find . -name "*.jar" -o -name "*.mpp" | head -20
 
       - name: Download CapCut apks bundle from our release
@@ -96,10 +107,11 @@ jobs:
         if: always()
         run: |
           mkdir -p debug
-          cp morphe-cli/morphecli_build.log debug/capcut_morphecli_build.log 2>/dev/null || cp morphecli_build.log debug/capcut_morphecli_build.log 2>/dev/null || echo "missing" > debug/capcut_morphecli_build.log
+          cp morphe-cli/morphecli_build.log debug/capcut_morphecli_build.log 2>/dev/null || cp morphe-cli/morphecli_build.log debug/capcut_morphecli_build.log 2>/dev/null || cp morphecli_build.log debug/capcut_morphecli_build.log 2>/dev/null || echo "missing" > debug/capcut_morphecli_build.log
+          cp kveld-extra-morphe-patches/kveld9_build.log debug/capcut_kveld9_build.log 2>/dev/null || cp kveld9_build.log debug/capcut_kveld9_build.log 2>/dev/null || echo "missing" > debug/capcut_kveld9_build.log
           git config user.name "github-actions"
           git config user.email "actions@github.com"
-          git add debug/capcut_morphecli_build.log
+          git add debug/capcut_morphecli_build.log debug/capcut_kveld9_build.log
           git commit -m "capcut morphe-cli build debug log" || echo "nothing to commit"
           git push || echo "push failed"
 

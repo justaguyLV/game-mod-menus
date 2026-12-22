@@ -1,0 +1,37 @@
+name: Build Discord App Theme unlock (Hermes bundle patch)
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build modded .apks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          bash discord-mod/patch_bundle.sh 2>&1 | tee build-discord-theme.log
+      - name: Publish build log
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete build-discord-theme-log --yes --cleanup-tag || true
+          gh release create build-discord-theme-log build-discord-theme.log --title "Discord theme unlock build log"
+      - name: Publish the mod
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete discord-theme-unlock --yes --cleanup-tag || true
+          gh release create discord-theme-unlock work/out/Discord-ThemeUnlock.apks \
+            --title "Discord App Theme unlock" \
+            --notes "Patches OverridePremiumTypeStore.premiumType (one function in the Hermes JS bundle) to report Nitro. Unlocks locally-gated App Theme presets (Crimson Moon etc). Does not affect server-verified features (real Nitro, boosts, purchases)."

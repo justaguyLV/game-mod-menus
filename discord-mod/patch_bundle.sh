@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
-# Discord Nitro bypass: patch the OverridePremiumTypeStore.premiumType getter
-# (a tiny, 2-instruction function, function index 26406 in this build) inside
-# the Hermes JS bundle (assets/index.android.bundle) to always return 2
-# (Nitro), instead of the staff-only override value. This is a local-client
-# display change only -- see the caveats this skill documents about Discord's
-# server being authoritative for anything that actually spends/verifies Nitro
-# server-side (purchases, boosts). This affects purely client-rendered,
-# locally-gated things like locked App Theme presets.
+# Discord App Theme unlock: patch isNitroGatedMobileTheme() (function index
+# 34508 in this build) inside the Hermes JS bundle to always return false
+# (not gated), so locked App Theme presets (Crimson Moon etc.) show as
+# unlocked. This is a local-client display change only -- it does not touch
+# anything server-verified (real Nitro, purchases, boosts).
 #
 # IMPORTANT: assets/index.android.bundle must be STORED (uncompressed) in the
 # apk, exactly like resources.arsc -- Android/Hermes memory-maps it directly.
@@ -28,11 +25,11 @@ unzip -o "$WORK/game.apks" -d "$WORK/splits"
 
 echo "### 2. Extract the Hermes bundle, patch the one function, reassemble"
 unzip -p "$WORK/splits/base.apk" assets/index.android.bundle > "$WORK/bundle.hbc"
-cat > "$WORK/patch_premium.hasm" <<'HASM'
-LoadConstUInt8 r0, 2
+cat > "$WORK/patch_theme_gate.hasm" <<'HASM'
+LoadConstFalse r0
 Ret r0
 HASM
-"$WORK/hermes-decomp" patch-function --function 26406 --hasm "$WORK/patch_premium.hasm" \
+"$WORK/hermes-decomp" patch-function --function 34508 --hasm "$WORK/patch_theme_gate.hasm" \
   -o "$WORK/bundle_patched.hbc" "$WORK/bundle.hbc"
 
 echo "### 3. Splice the patched bundle back into the ORIGINAL base.apk, STORED (uncompressed)"

@@ -1,0 +1,57 @@
+name: Sonic Dash - Il2CppDumper (Unity 6 / v39)
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  dump:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Clone and build AndnixSH Il2CppDumper CLI (supports metadata v39 / Unity 6)
+        run: |
+          git clone https://github.com/AndnixSH/Il2CppDumper.git
+          cd Il2CppDumper
+          dotnet build Il2CppDumper.CLI/Il2CppDumper.CLI.csproj -c Release -o build_out 2>&1 | tail -40
+          ls -la build_out/
+
+      - name: Download SonicDash apks bundle and extract il2cpp files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download Game14 --pattern "*.apks" -D . --repo justaguyLV/game-mod-menus
+          mkdir -p extracted
+          unzip -o -q SonicDash_10.9.0.apks -d extracted
+          mkdir -p il2cpp_in
+          unzip -p extracted/base.apk assets/bin/Data/Managed/Metadata/global-metadata.dat > il2cpp_in/global-metadata.dat
+          unzip -p extracted/split_config.armeabi_v7a.apk lib/armeabi-v7a/libil2cpp.so > il2cpp_in/libil2cpp.so
+          ls -lh il2cpp_in/
+
+      - name: Run Il2CppDumper
+        run: |
+          mkdir -p dump_out
+          dotnet Il2CppDumper/build_out/Il2CppDumper.dll il2cpp_in/libil2cpp.so il2cpp_in/global-metadata.dat dump_out 2>&1 | tee dumper.log | tail -60
+          ls -la dump_out/
+
+      - name: Package results
+        run: |
+          tar -czf out.tar.gz dump_out/
+
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete sonicdash-dump --yes --cleanup-tag 2>/dev/null || true
+          FILES="dumper.log"
+          [ -f out.tar.gz ] && FILES="$FILES out.tar.gz"
+          gh release create sonicdash-dump $FILES \
+            --title "Sonic Dash - Il2Cpp Dump" \
+            --notes "Il2CppDumper output (script.json, dump.cs, DummyDll) for Sonic Dash 10.9.0, built with AndnixSH's fork (metadata v39 / Unity 6 support)."

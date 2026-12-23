@@ -30,7 +30,21 @@ LoadConstFalse r0
 Ret r0
 HASM
 "$WORK/hermes-decomp" patch-function --function 34508 --hasm "$WORK/patch_theme_gate.hasm" \
-  -o "$WORK/bundle_patched.hbc" "$WORK/bundle.hbc"
+  -o "$WORK/bundle_patched1.hbc" "$WORK/bundle.hbc"
+
+# Second gate, found separately: even with the display lock removed above,
+# selecting a premium preset reverted after leaving/reopening the screen.
+# Cause: restoreExpiredHexagonCampaignClientTheme() calls
+# isHexagonCampaignPerkExpired(CLIENT_THEME, currentUser.premiumType) -- a
+# DIFFERENT premiumType source (the real UserStore field, not
+# OverridePremiumTypeStore patched elsewhere) -- and reverts the theme once
+# that reports "expired". Force it to always report not-expired instead.
+cat > "$WORK/patch_hexagon_expired.hasm" <<'HASM'
+LoadConstFalse r0
+Ret r0
+HASM
+"$WORK/hermes-decomp" patch-function --function 33928 --hasm "$WORK/patch_hexagon_expired.hasm" \
+  -o "$WORK/bundle_patched.hbc" "$WORK/bundle_patched1.hbc"
 
 echo "### 3. Splice the patched bundle back into the ORIGINAL base.apk, STORED (uncompressed)"
 cp "$WORK/splits/base.apk" "$WORK/rebuilt_base.apk"

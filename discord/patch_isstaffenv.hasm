@@ -1,0 +1,2 @@
+0000  LoadConstTrue r1
+0003  Ret r1

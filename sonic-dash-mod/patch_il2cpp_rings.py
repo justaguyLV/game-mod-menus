@@ -28,7 +28,7 @@ TARGETS = {
     'RingStorage.get_TotalBankedRings': 0xA205D8,
 }
 
-PATCH = bytes.fromhex('ff090ce39a0b43e31eff2fe1')[:-1]  # movw r0,#0xc9ff; movt r0,#0x3b9a; bx lr
+PATCH = bytes.fromhex('ff090ce39a0b43e31eff2fe1')  # movw r0,#0xc9ff; movt r0,#0x3b9a; bx lr
 assert len(PATCH) == 12
 
 f = open(SRC, 'rb')

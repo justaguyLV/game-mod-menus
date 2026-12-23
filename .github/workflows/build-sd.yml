@@ -42,9 +42,15 @@ jobs:
 
       - name: Patch libil2cpp.so (native getter overwrite, no dex touched)
         run: |
+          set +e
           unzip -p work/splits/split_config.armeabi_v7a.apk lib/armeabi-v7a/libil2cpp.so > work/libil2cpp.so
-          python3 sonic-dash-mod/patch_il2cpp_rings.py work/libil2cpp.so work/libil2cpp_patched.so
-          python3 sonic-dash-mod/splice_lib.py work/splits/split_config.armeabi_v7a.apk work/split_armeabi_patched.apk lib/armeabi-v7a/libil2cpp.so work/libil2cpp_patched.so
+          ls -lh work/libil2cpp.so > work/patch.log 2>&1
+          md5sum work/libil2cpp.so >> work/patch.log 2>&1
+          python3 sonic-dash-mod/patch_il2cpp_rings.py work/libil2cpp.so work/libil2cpp_patched.so >> work/patch.log 2>&1
+          echo "patch exit: $?" >> work/patch.log
+          python3 sonic-dash-mod/splice_lib.py work/splits/split_config.armeabi_v7a.apk work/split_armeabi_patched.apk lib/armeabi-v7a/libil2cpp.so work/libil2cpp_patched.so >> work/patch.log 2>&1
+          echo "splice exit: $?" >> work/patch.log
+          cat work/patch.log
 
       - name: Sign all pieces
         run: |
@@ -80,7 +86,7 @@ jobs:
           fi
           UPLOAD_URL=$(echo "$REL" | python3 -c 'import sys,json; print(json.load(sys.stdin)["upload_url"].split("{")[0])')
           echo "upload_url=$UPLOAD_URL"
-          for f in work/sign.log work/SonicDash-RingsUnlocked.apks; do
+          for f in work/patch.log work/sign.log work/SonicDash-RingsUnlocked.apks; do
             if [ -f "$f" ]; then
               BASENAME=$(basename "$f")
               AID=$(echo "$REL" | python3 -c 'import sys,json; d=json.load(sys.stdin); name=sys.argv[1]; [print(a["id"]) for a in d.get("assets",[]) if a["name"]==name]' "$BASENAME")

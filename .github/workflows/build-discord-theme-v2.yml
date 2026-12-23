@@ -1,0 +1,37 @@
+name: Build Discord App Theme unlock v2 (isStaffEnv fix)
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build modded .apks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          bash discord-mod/patch_bundle_v2.sh 2>&1 | tee build-discord-theme-v2.log
+      - name: Publish build log
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete build-discord-theme-v2-log --yes --cleanup-tag || true
+          gh release create build-discord-theme-v2-log build-discord-theme-v2.log --title "Discord theme unlock v2 build log"
+      - name: Publish the mod
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete discord-theme-unlock-v2 --yes --cleanup-tag || true
+          gh release create discord-theme-unlock-v2 work/out/Discord-ThemeUnlock-v2.apks \
+            --title "Discord App Theme unlock v2 (persists)" \
+            --notes "v2: patches isNitroGatedMobileTheme() (shows themes as unlocked) AND isStaffEnv() (makes the local premiumType override survive user-data refresh/resume, fixing the revert-on-exit bug from v1). Local-client-only JS bytecode patches; no server-verified feature is touched."

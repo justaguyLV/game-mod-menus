@@ -3,13 +3,22 @@
 #include "../../IProfile.h"
 #include "../../Memory/IMemory.h"
 
-// Diagnostic version: instead of guessing one address, dump raw live memory
-// around every candidate found via static XREF analysis (every .bss address
-// referenced by an ADRP+ADD/LDR pair somewhere in .text, near the start of
-// .bss where early CoreUObject globals like GUObjectArray tend to sit, plus
-// the handful of highest-overall-reference-count globals anywhere in .bss),
-// so the real GUObjectArray can be picked from actual runtime bytes in a
-// single emulator run instead of one rebuild-per-guess.
+// Corrected layout (confirmed against community UE4Dumper source for pre-4.23
+// engines, which is what SFG2's 4.22.3 is):
+//
+//   struct FChunkedFixedUObjectArray {   // <- what GetGObjects() must return
+//       FUObjectItem** Objects;          // +0  (ptr)
+//       FUObjectItem*  PreAllocatedObjects; // +8  (ptr, often NULL)
+//       int32 MaxElements;               // +16
+//       int32 NumElements;               // +20
+//       int32 MaxChunks;                 // +24
+//       int32 NumChunks;                 // +28
+//   };
+//
+// My first pass read ints at +8/+12/+16/+20, which actually overlaps the
+// PreAllocatedObjects pointer -- wrong offsets, not necessarily a wrong
+// candidate address. Re-checking every earlier candidate with the correct
+// layout in one run.
 class SFG2Profile : public IProfile
 {
 public:
@@ -54,32 +63,38 @@ public:
 		    0x4847230, 0x48510d8, 0x485ca00, 0x496f730,
 		};
 
+		int logged = 0;
 		for (uintptr_t Rva : Candidates)
 		{
 			const uintptr_t Addr = Base + Rva;
-			const uintptr_t Ptr  = MD7::Globals::GMemory->Read<uintptr_t>(Addr);
-			const int32_t   W0   = MD7::Globals::GMemory->Read<int32_t>(Addr + 8);
-			const int32_t   W1   = MD7::Globals::GMemory->Read<int32_t>(Addr + 12);
-			const int32_t   W2   = MD7::Globals::GMemory->Read<int32_t>(Addr + 16);
-			const int32_t   W3   = MD7::Globals::GMemory->Read<int32_t>(Addr + 20);
-			const bool      bPtrReadable = Ptr != 0 && MD7::Globals::GMemory->IsAddressReadable(Ptr);
 
-			// Only log candidates that look even remotely plausible: a non-null,
-			// dereferenceable pointer at +0, with at least one nearby int in a
-			// sane "object count" range. This keeps the log small enough to
-			// read without losing anything that could actually be the array.
-			if (bPtrReadable && (
-			        (W0 > 0 && W0 < 2000000) || (W1 > 0 && W1 < 2000000) ||
-			        (W2 > 0 && W2 < 2000000) || (W3 > 0 && W3 < 2000000)))
+			const uintptr_t ObjectsPtr = MD7::Globals::GMemory->Read<uintptr_t>(Addr);
+			const int32_t   MaxElements = MD7::Globals::GMemory->Read<int32_t>(Addr + 16);
+			const int32_t   NumElements = MD7::Globals::GMemory->Read<int32_t>(Addr + 20);
+			const int32_t   MaxChunks   = MD7::Globals::GMemory->Read<int32_t>(Addr + 24);
+			const int32_t   NumChunks   = MD7::Globals::GMemory->Read<int32_t>(Addr + 28);
+
+			const bool bObjectsPtrReadable = ObjectsPtr != 0 && MD7::Globals::GMemory->IsAddressReadable(ObjectsPtr);
+
+			const bool bPlausible =
+			    bObjectsPtrReadable &&
+			    NumElements > 0 && NumElements < 5000000 &&
+			    MaxElements >= NumElements && MaxElements < 5000000 &&
+			    NumChunks > 0 && NumChunks < 2000 &&
+			    MaxChunks >= NumChunks && MaxChunks < 2000;
+
+			if (bPlausible)
 			{
+				logged++;
 				MD7::Globals::GLogger.FmtWrite(ELogLevel::Info,
-				    "SFG2CAND rva={:#x} addr={:#x} ptr={:#x} w0={} w1={} w2={} w3={}\n",
-				    Rva, Addr, Ptr, W0, W1, W2, W3);
+				    "SFG2CAND2 rva={:#x} addr={:#x} objectsPtr={:#x} maxEl={} numEl={} maxCh={} numCh={}\n",
+				    Rva, Addr, ObjectsPtr, MaxElements, NumElements, MaxChunks, NumChunks);
 			}
 		}
 
-		MD7::Globals::GLogger.FmtWrite(ELogLevel::Info, "SFG2CAND scan complete ({} candidates checked)\n",
-		    sizeof(Candidates) / sizeof(Candidates[0]));
+		MD7::Globals::GLogger.FmtWrite(ELogLevel::Info,
+		    "SFG2CAND2 scan complete ({} candidates checked, {} plausible)\n",
+		    sizeof(Candidates) / sizeof(Candidates[0]), logged);
 
 		// Return 0 on purpose: we're only here to dump diagnostics this run.
 		return 0;

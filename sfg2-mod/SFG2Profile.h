@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../../IProfile.h"
-#include "../../Memory/IMemory.h"
+// IProfile.h and Memory/IMemory.h are already included by main_android.cpp
+// before this file, same as PUBG.h -- no includes needed here.
 
 // Corrected layout (confirmed against community UE4Dumper source for pre-4.23
 // engines, which is what SFG2's 4.22.3 is):

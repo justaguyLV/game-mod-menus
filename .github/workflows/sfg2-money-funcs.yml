@@ -1,0 +1,53 @@
+name: SFG2 - Find Money Functions (Ghidra)
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  analyze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Get Ghidra
+        run: |
+          curl -sL -o ghidra.zip https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_11.1.2_build/ghidra_11.1.2_PUBLIC_20240709.zip
+          unzip -q ghidra.zip
+          mv ghidra_* ghidra
+
+      - name: Download SFG2 apk, extract libUE4.so
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download GAME11 --pattern "*.apk" -D . --repo justaguyLV/game-mod-menus
+          unzip -o -q SpecialForcesGroup2_4.21.apk lib/arm64-v8a/libUE4.so
+          ls -lh lib/arm64-v8a/libUE4.so
+
+      - name: Run Ghidra headless analysis + money function finder
+        run: |
+          set -o pipefail
+          mkdir -p gproj
+          ./ghidra/support/analyzeHeadless gproj SFG2Proj \
+            -import lib/arm64-v8a/libUE4.so \
+            -scriptPath sfg2-mod \
+            -postScript FindMoneyFuncs.java \
+            2>&1 | tee ghidra.log
+
+      - name: Publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gzip -c ghidra.log > ghidra.log.gz
+          [ -f /tmp/money_analysis.txt ] && gzip -c /tmp/money_analysis.txt > money_analysis.txt.gz
+          gh release delete sfg2-money-funcs --yes --cleanup-tag 2>/dev/null || true
+          FILES="ghidra.log.gz"
+          [ -f money_analysis.txt.gz ] && FILES="$FILES money_analysis.txt.gz"
+          gh release create sfg2-money-funcs $FILES \
+            --title "SFG2 - Money function analysis" \
+            --notes "Ghidra xref + decompile of AddMoney/CountMoney/StartMoney etc in libUE4.so"

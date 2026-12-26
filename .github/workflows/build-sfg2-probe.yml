@@ -1,0 +1,35 @@
+name: Build SFG2 GObjects validation probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build probe APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          bash sfg2-mod/build_probe.sh 2>&1 | tee build-sfg2-probe.log
+      - name: Publish build log
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete build-sfg2-probe-log --yes --cleanup-tag || true
+          gh release create build-sfg2-probe-log build-sfg2-probe.log --title "SFG2 probe build log"
+      - name: Publish the probe APK
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete sfg2-probe --yes --cleanup-tag || true
+          gh release create sfg2-probe work/out/SFG2-Probe.apk --title "SFG2 GObjects validation probe"

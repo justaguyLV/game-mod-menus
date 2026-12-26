@@ -1,0 +1,76 @@
+name: Test SFG2 probe on emulator
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /usr/share/swift /usr/local/julia* /opt/hostedtoolcache/CodeQL /usr/local/share/powershell /opt/microsoft || true
+
+      - name: Install Android x86_64 image + create AVD
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SM" --sdk_root="$SDK" --licenses > /dev/null 2>&1 || true
+          yes | "$SM" --sdk_root="$SDK" --install "emulator" "platform-tools" "system-images;android-30;google_apis_playstore;x86_64" > /dev/null 2>&1
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "no" | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n test -k "system-images;android-30;google_apis_playstore;x86_64" -d pixel_2 --force
+          CFG="$ANDROID_AVD_HOME/test.avd/config.ini"
+          sed -i '/^hw.ramSize/d;/^hw.gpu/d;/^disk.dataPartition/d' "$CFG"
+          printf 'hw.ramSize=4096\nhw.gpu.enabled=yes\nhw.gpu.mode=swiftshader_indirect\ndisk.dataPartition.size=8G\n' >> "$CFG"
+          echo "SDK=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+
+      - name: Start emulator
+        run: |
+          nohup "$SDK/emulator/emulator" -avd test -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 4096 -cores 4 -no-metrics > emu.log 2>&1 &
+          export PATH="$SDK/platform-tools:$PATH"
+          echo "PATH=$SDK/platform-tools:$PATH" >> "$GITHUB_ENV"
+          sleep 15
+          timeout 240 adb wait-for-device
+          for i in $(seq 1 90); do
+            [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
+            sleep 3
+          done
+          adb shell getprop ro.product.cpu.abilist
+          echo "booted"
+
+      - name: Download probe APK
+        run: |
+          gh release download sfg2-probe --pattern "SFG2-Probe.apk" -D . --clobber
+          ls -lh SFG2-Probe.apk
+
+      - name: Install, launch, wait for probe, collect logcat
+        if: always()
+        run: |
+          set +e
+          adb logcat -c
+          adb push SFG2-Probe.apk /data/local/tmp/test.apk
+          adb shell pm install -r /data/local/tmp/test.apk > install.log 2>&1
+          sleep 3
+          adb shell monkey -p com.ForgeGames.SpecialForcesGroup2 -c android.intent.category.LAUNCHER 1 > launch.log 2>&1
+          sleep 90
+          adb logcat -d > full_logcat.txt 2>&1
+          {
+            echo "=== install.log ==="; cat install.log
+            echo "=== SFG2Probe lines ==="; grep -E "SFG2Probe" full_logcat.txt
+            echo "=== crashes ==="; grep -iE "FATAL|AndroidRuntime: |Fatal signal|SIGSEGV|UnsatisfiedLink|dlopen failed" full_logcat.txt | head -40
+          } > probe_result.txt 2>&1
+          cat probe_result.txt
+          gh release delete sfg2-probe-result --yes --cleanup-tag || true
+          gh release create sfg2-probe-result probe_result.txt --title "SFG2 probe result"

@@ -1,92 +1,82 @@
-// Validation probe: read two 32-bit ints at libUE4.so_base + 0x469e3f0 and log
-// them. If they look like a plausible (NumElements, MaxElements) pair for
-// GUObjectArray.ObjObjects (NumElements roughly in the thousands to a few
-// hundred thousand, MaxElements >= NumElements) AND change over time, the
-// static analysis candidate is correct.
-//
-// v2: libUE4.so is mapped straight out of base.apk, so /proc/self/maps lines
-// show ".../base.apk" and never the string "libUE4.so". The base is therefore
-// taken from dl_iterate_phdr (dlpi_name contains the full "base.apk!lib/..."
-// path). Also logs the protection of the mapping that contains the candidate:
-// a live, written-to counter cannot sit in a read-only (R--) mapping.
-#include <jni.h>
+// SFG2 data finder: runs inside the game and reports where it stores data.
+// First pass lists every file in the app's own folders; after that, every 10s
+// it reports only NEW or CHANGED files (buy/change something, see which file moved).
+// Output: logcat tag SFG2Probe, and files/sfg2_datafind.txt in the external app dir.
 #include <android/log.h>
-#include <dlfcn.h>
-#include <link.h>
+#include <dirent.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <string.h>
-#include <thread>
-#include <cstdint>
 #include <cstdio>
+#include <cstdarg>
+#include <map>
+#include <string>
+#include <thread>
 
-#define LOG_TAG "SFG2Probe"
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+#define PKG "com.ForgeGames.SpecialForcesGroup2"
+#define OUT "/sdcard/Android/data/" PKG "/files/sfg2_datafind.txt"
 
-struct FindCtx { const char *name; uintptr_t base; char path[512]; };
+static void report(const char *fmt, ...) {
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    __android_log_print(ANDROID_LOG_INFO, "SFG2Probe", "%s", buf);
+    FILE *f = fopen(OUT, "a");
+    if (f) { fprintf(f, "%s\n", buf); fclose(f); }
+}
 
-static int phdr_cb(struct dl_phdr_info *info, size_t, void *data) {
-    FindCtx *c = (FindCtx *) data;
-    if (info->dlpi_name && strstr(info->dlpi_name, c->name)) {
-        c->base = (uintptr_t) info->dlpi_addr;
-        snprintf(c->path, sizeof(c->path), "%s", info->dlpi_name);
-        return 1;
+typedef std::map<std::string, std::pair<long long, long long>> Snap;
+
+static void walk(const std::string &dir, Snap &snap, int depth) {
+    if (depth > 10 || snap.size() > 600) return;
+    DIR *d = opendir(dir.c_str());
+    if (!d) return;
+    while (dirent *e = readdir(d)) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (!strcmp(e->d_name, "sfg2_datafind.txt")) continue;
+        std::string p = dir + "/" + e->d_name;
+        struct stat st;
+        if (lstat(p.c_str(), &st)) continue;
+        if (S_ISDIR(st.st_mode)) walk(p, snap, depth + 1);
+        else if (S_ISREG(st.st_mode))
+            snap[p] = {(long long) st.st_size,
+                       (long long) st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec};
     }
-    return 0;
+    closedir(d);
 }
 
-static uintptr_t find_lib_base(const char *libname, char *path_out, size_t n) {
-    FindCtx ctx{libname, 0, {0}};
-    dl_iterate_phdr(phdr_cb, &ctx);
-    if (path_out && n) snprintf(path_out, n, "%s", ctx.path);
-    return ctx.base;
+static void describe(const char *what, const std::string &p, long long size) {
+    unsigned char h[4] = {0};
+    FILE *f = fopen(p.c_str(), "rb");
+    if (f) { fread(h, 1, 4, f); fclose(f); }
+    report("%s %lld bytes magic=%02x%02x%02x%02x%s %s", what, size, h[0], h[1], h[2], h[3],
+           memcmp(h, "GVAS", 4) ? "" : " [UE4-SAVE]", p.c_str());
 }
 
-static void log_mapping_for(uintptr_t addr) {
-    FILE *f = fopen("/proc/self/maps", "r");
-    if (!f) { LOGI("cannot open /proc/self/maps"); return; }
-    char line[1024];
-    bool hit = false;
-    while (fgets(line, sizeof(line), f)) {
-        unsigned long lo = 0, hi = 0;
-        char perms[8] = {0};
-        if (sscanf(line, "%lx-%lx %7s", &lo, &hi, perms) == 3 && addr >= lo && addr < hi) {
-            size_t L = strlen(line);
-            if (L && line[L - 1] == '\n') line[L - 1] = 0;
-            LOGI("candidate %#lx is inside mapping: %s", (unsigned long) addr, line);
-            hit = true;
-            break;
+static void finder_thread() {
+    Snap prev;
+    bool first = true;
+    sleep(20);
+    for (;;) {
+        Snap now;
+        walk("/data/data/" PKG, now, 0);
+        walk("/sdcard/Android/data/" PKG, now, 0);
+        for (auto &kv : now) {
+            auto it = prev.find(kv.first);
+            if (first) describe("FILE", kv.first, kv.second.first);
+            else if (it == prev.end()) describe("NEW", kv.first, kv.second.first);
+            else if (it->second != kv.second) describe("CHANGED", kv.first, kv.second.first);
         }
-    }
-    if (!hit) LOGI("candidate %#lx is NOT inside any mapping", (unsigned long) addr);
-    fclose(f);
-}
-
-static void probe_thread() {
-    char path[512] = {0};
-    uintptr_t base = 0;
-    for (int i = 0; i < 60 && base == 0; i++) {
-        base = find_lib_base("libUE4.so", path, sizeof(path));
-        if (base == 0) sleep(1);
-    }
-    if (base == 0) {
-        LOGI("libUE4.so never appeared in dl_iterate_phdr");
-        return;
-    }
-    LOGI("libUE4.so base = 0x%lx (%s)", (unsigned long) base, path);
-    sleep(5); // let the engine finish initializing GUObjectArray
-    uintptr_t addr = base + 0x469e3f0UL;
-    log_mapping_for(addr);
-    volatile int32_t *p = (volatile int32_t *) addr;
-    // A real, live NumElements counter should CHANGE as the game loads/spawns objects.
-    for (int i = 0; i < 10; i++) {
-        int32_t v0 = p[0];
-        int32_t v1 = p[1];
-        LOGI("probe[%d] *(base+0x469e3f0) = %d, +4 = %d", i, v0, v1);
-        sleep(1);
+        if (first) report("first pass done: %zu files", now.size());
+        first = false;
+        prev.swap(now);
+        sleep(10);
     }
 }
 
 __attribute__((constructor))
 static void lib_main() {
-    std::thread(probe_thread).detach();
+    std::thread(finder_thread).detach();
 }

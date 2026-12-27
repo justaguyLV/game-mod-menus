@@ -3,23 +3,12 @@
 // IProfile.h and Memory/IMemory.h are already included by main_android.cpp
 // before this file, same as PUBG.h -- no includes needed here.
 
-// GWorld hunt: instead of the much harder GUObjectArray shape (which two
-// corrected attempts still didn't find), look for the single global UWorld*
-// pointer. Verification uses a real, confirmed-from-this-binary's-own
-// reflection metadata offset: UWorld::PersistentLevel sits at +0x20 (found
-// by tracing the "PersistentLevel" UPROPERTY name string's relocation
-// entries back to their FProperty registration record).
-//
-// For every 8-byte slot in .bss/.data, treat its value as a UWorld*
-// candidate and check:
-//   1. candidate is itself a readable pointer
-//   2. *(candidate + 0x20) is a readable pointer (this would be
-//      World->PersistentLevel, a ULevel*)
-//   3. *(PersistentLevel) -- the ULevel's own vtable pointer -- falls
-//      inside this module's own mapped range (every UObject-derived C++
-//      instance has a vtable as its first 8 bytes, and the vtable itself
-//      lives in the binary's own .data.rel.ro/.rodata, i.e. within the
-//      module's address range)
+// Second pass GWorld hunt: the first pass (checking the vtable pointer
+// against the WHOLE module range) returned 997 "plausible" hits -- the
+// module range is huge (tens of MB) so random bit patterns land inside it
+// by chance far too often. Tightened to the actual vtable-storage section
+// (.data.rel.ro, where C++ vtables for classes like ULevel really live),
+// which is a much narrower, much more specific range.
 class SFG2Profile : public IProfile
 {
 public:
@@ -34,13 +23,13 @@ public:
 
 	uintptr_t GetGObjects() const override
 	{
-		const ModuleInfo Mod = MD7::Globals::GMemory->GetUnrealModule();
-		const uintptr_t  Base = Mod.GetBase();
+		const uintptr_t Base = MD7::Globals::GMemory->GetUnrealModule().GetBase();
 		if (!Base)
 			return 0;
 
-		const uintptr_t ModStart = Mod.GetStart();
-		const uintptr_t ModEnd   = Mod.GetEnd();
+		// .data.rel.ro: rva 0x4117020, size 0x57ed80 (from readelf on this binary).
+		const uintptr_t VTableRangeStart = Base + 0x4117020;
+		const uintptr_t VTableRangeEnd   = VTableRangeStart + 0x57ed80;
 
 		struct Range { uintptr_t start; uintptr_t size; const char* name; };
 		static const Range Ranges[] = {
@@ -70,20 +59,20 @@ public:
 					continue;
 
 				const uintptr_t LevelVTable = MD7::Globals::GMemory->Read<uintptr_t>(PersistentLevel);
-				const bool bVTableInModule = LevelVTable >= ModStart && LevelVTable < ModEnd;
+				const bool bVTableInRange = LevelVTable >= VTableRangeStart && LevelVTable < VTableRangeEnd;
 
-				if (bVTableInModule)
+				if (bVTableInRange)
 				{
 					found++;
 					MD7::Globals::GLogger.FmtWrite(ELogLevel::Info,
-					    "SFG2GWORLD region={} rva={:#x} slot={:#x} candidate={:#x} persistentLevel={:#x} levelVTable={:#x}\n",
+					    "SFG2GWORLD2 region={} rva={:#x} slot={:#x} candidate={:#x} persistentLevel={:#x} levelVTable={:#x}\n",
 					    R.name, (R.start + off), SlotAddr, Candidate, PersistentLevel, LevelVTable);
 				}
 			}
 		}
 
 		MD7::Globals::GLogger.FmtWrite(ELogLevel::Info,
-		    "SFG2GWORLD complete: {} slots checked, {} plausible\n", checked, found);
+		    "SFG2GWORLD2 complete: {} slots checked, {} plausible\n", checked, found);
 
 		return 0;
 	}

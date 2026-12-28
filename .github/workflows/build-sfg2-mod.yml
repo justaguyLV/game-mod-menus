@@ -1,0 +1,33 @@
+name: Build SFG2 mod
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: "Build modded apk (safe - single dex touch only)"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          bash sfg2-mod/build.sh 2>&1 | tee build-sfg2.log
+      - name: Publish build log
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete build-sfg2-log --yes --cleanup-tag || true
+          gh release create build-sfg2-log build-sfg2.log --title "SFG2 mod build log"
+      - name: Publish the mod
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete sfg2-mod --yes --cleanup-tag || true
+          gh release create sfg2-mod work/out/SFG2-mod.apk \
+            --title "Special Forces Group 2 - runtime check removed" \
+            --notes "Neutralized AndroidThunkJava_VerifyRuntime() (package name + signing cert SHA-256 + runtime-integrity asset hash check) -- was going to fail against any resigned build anyway. Single-dex patch, nothing else touched. No auto-aim yet -- need the OBB (game content ships separately from the APK) to look for the built-in aim-assist tuning value."
